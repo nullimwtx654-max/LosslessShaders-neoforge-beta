@@ -125,7 +125,7 @@ public final class VoxelRayRenderer {
         if (VoxelRayConfig.CLIENT.enableColoredLight.get()) {
             COLORED_GLASS_BUILDER.update(level, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
         }
-        if (VoxelRayConfig.CLIENT.enableWaterReflections.get()) {
+        if (VoxelRayConfig.CLIENT.enableWaterReflections.get() || VoxelRayConfig.CLIENT.enableFancyWater.get()) {
             WATER_REFLECT_BUILDER.update(level, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
         }
     }
@@ -287,46 +287,6 @@ public final class VoxelRayRenderer {
         return idx + 1;
     }
 
-    private static int collectComplexBlockSubBoxes(ClientLevel level, Vec3 camPos, float[] mins, float[] maxs) {
-        int count = 0;
-        int max = VoxelRayShaderProgram.MAX_COMPLEX_BOXES;
-        int cx = Mth.floor(camPos.x);
-        int cy = Mth.floor(camPos.y);
-        int cz = Mth.floor(camPos.z);
-        BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
-        int rad = 7;
-        for (int dy = -3; dy <= 5 && count < max; dy++) {
-            for (int dz = -rad; dz <= rad && count < max; dz++) {
-                for (int dx = -rad; dx <= rad && count < max; dx++) {
-                    mpos.set(cx + dx, cy + dy, cz + dz);
-                    BlockState st = level.getBlockState(mpos);
-                    if (st.isAir() || st.canOcclude()) continue;
-                    VoxelShape shape = st.getShape(level, mpos);
-                    if (shape.isEmpty()) continue;
-                    List<AABB> boxes = shape.toAabbs();
-                    // Only weird-shaped / partial blocks (stairs, slabs, fences, walls, modded multi-box shapes)
-                    if (boxes.size() == 1) {
-                        AABB b = boxes.get(0);
-                        if ((b.maxX - b.minX) > 0.98 && (b.maxY - b.minY) > 0.98 && (b.maxZ - b.minZ) > 0.98) {
-                            continue;
-                        }
-                    }
-                    for (AABB b : boxes) {
-                        if (count >= max) break;
-                        mins[count * 3] = (float) (mpos.getX() + b.minX);
-                        mins[count * 3 + 1] = (float) (mpos.getY() + b.minY);
-                        mins[count * 3 + 2] = (float) (mpos.getZ() + b.minZ);
-                        maxs[count * 3] = (float) (mpos.getX() + b.maxX);
-                        maxs[count * 3 + 1] = (float) (mpos.getY() + b.maxY);
-                        maxs[count * 3 + 2] = (float) (mpos.getZ() + b.maxZ);
-                        count++;
-                    }
-                }
-            }
-        }
-        return count;
-    }
-
     private static void updateDynamicAtmosphere(ClientLevel level, BlockPos pos, float sunY, float rainLevel, float thunderLevel) {
         float tintStrength = VoxelRayConfig.CLIENT.dynamicTintIntensity.get().floatValue();
 
@@ -481,7 +441,8 @@ public final class VoxelRayRenderer {
         boolean glassGridReady = VoxelRayConfig.CLIENT.enableColoredLight.get() && COLORED_GLASS_BUILDER.hasAnyGlassBlocks();
         boolean coloredLightReady = VoxelRayConfig.CLIENT.enableColoredLight.get() && COLORED_GLASS_BUILDER.hasAnyColoredBlocks();
         int coloredGlassTexId = glassGridReady ? COLORED_GLASS_BUILDER.uploadIfDirty() : 0;
-        boolean waterReflectReady = VoxelRayConfig.CLIENT.enableWaterReflections.get() && WATER_REFLECT_BUILDER.hasStillWater();
+        boolean waterReflectReady = (VoxelRayConfig.CLIENT.enableWaterReflections.get() || VoxelRayConfig.CLIENT.enableFancyWater.get())
+                && WATER_REFLECT_BUILDER.hasStillWater();
         int waterGridTexId = waterReflectReady ? WATER_REFLECT_BUILDER.uploadIfDirty() : 0;
 
         int prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
@@ -587,52 +548,52 @@ public final class VoxelRayRenderer {
 
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, mainTarget.getDepthTextureId());
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_SceneDepth"), 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_SceneDepth"), 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, voxelTexId);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_VoxelTree"), 1);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_VoxelTree"), 1);
 
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_EnableSubBlockVoxels"), subVoxelsOn ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_EnableSubBlockVoxels"), subVoxelsOn ? 1 : 0);
         if (subVoxelsOn) {
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, subTexId);
-            GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_SubVoxelGrid"), 2);
-            GL20.glUniform3i(GL20.glGetUniformLocation(rayProg, "u_SubGridMin"),
+            GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_SubVoxelGrid"), 2);
+            GL20.glUniform3i(SHADERS.uLoc(rayProg, "u_SubGridMin"),
                     SUB_VOXEL_BUILDER.getMinX(), SUB_VOXEL_BUILDER.getMinY(), SUB_VOXEL_BUILDER.getMinZ());
         }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matBuf = stack.mallocFloat(16);
             invProjView.get(matBuf);
-            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(rayProg, "u_InvProjView"), false, matBuf);
+            GL20.glUniformMatrix4fv(SHADERS.uLoc(rayProg, "u_InvProjView"), false, matBuf);
         }
 
-        GL20.glUniform3f(GL20.glGetUniformLocation(rayProg, "u_CameraPos"),
+        GL20.glUniform3f(SHADERS.uLoc(rayProg, "u_CameraPos"),
                 (float) camPos.x, (float) camPos.y, (float) camPos.z);
-        GL20.glUniform3f(GL20.glGetUniformLocation(rayProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_PerAreaSun"),
+        GL20.glUniform3f(SHADERS.uLoc(rayProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_PerAreaSun"),
                 VoxelRayConfig.CLIENT.perAreaSun.get() ? 1 : 0);
-        GL20.glUniform3i(GL20.glGetUniformLocation(rayProg, "u_GridMinBlock"),
+        GL20.glUniform3i(SHADERS.uLoc(rayProg, "u_GridMinBlock"),
                 TREE_BUILDER.getGridMinBlockX(),
                 TREE_BUILDER.getGridMinBlockY(),
                 TREE_BUILDER.getGridMinBlockZ());
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_MaxSteps"), VoxelRayConfig.CLIENT.maxRaySteps.get());
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_EnableDistanceFog"),
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_MaxSteps"), VoxelRayConfig.CLIENT.maxRaySteps.get());
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_EnableDistanceFog"),
                 VoxelRayConfig.CLIENT.enableDistanceFog.get() ? 1 : 0);
-        GL20.glUniform1f(GL20.glGetUniformLocation(rayProg, "u_FogDistanceBlocks"),
+        GL20.glUniform1f(SHADERS.uLoc(rayProg, "u_FogDistanceBlocks"),
                 VoxelRayConfig.CLIENT.fogDistanceChunks.get() * 16.0f);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_IsNight"), (dayFactor <= 0.01f) ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_EarlyRayStop"),
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_IsNight"), (dayFactor <= 0.01f) ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_EarlyRayStop"),
                 VoxelRayConfig.CLIENT.earlyRayStop.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_HasRayGlassGrid"), glassGridReady ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_HasRayGlassGrid"), glassGridReady ? 1 : 0);
         if (glassGridReady) {
             GL13.glActiveTexture(GL13.GL_TEXTURE3);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, coloredGlassTexId);
-            GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_RayGlassGrid"), 3);
-            GL20.glUniform3i(GL20.glGetUniformLocation(rayProg, "u_RayGlassMin"),
+            GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_RayGlassGrid"), 3);
+            GL20.glUniform3i(SHADERS.uLoc(rayProg, "u_RayGlassMin"),
                     COLORED_GLASS_BUILDER.getMinX(), COLORED_GLASS_BUILDER.getMinY(), COLORED_GLASS_BUILDER.getMinZ());
         }
 
@@ -675,35 +636,24 @@ public final class VoxelRayRenderer {
                 }
             }
             if (modelPartCount > 0) {
-                GL20.glUniform3fv(GL20.glGetUniformLocation(rayProg, "u_ModelCenter"), centers);
-                GL20.glUniform3fv(GL20.glGetUniformLocation(rayProg, "u_ModelHalf"), halfs);
-                GL20.glUniform2fv(GL20.glGetUniformLocation(rayProg, "u_ModelRot"), rots);
+                GL20.glUniform3fv(SHADERS.uLoc(rayProg, "u_ModelCenter"), centers);
+                GL20.glUniform3fv(SHADERS.uLoc(rayProg, "u_ModelHalf"), halfs);
+                GL20.glUniform2fv(SHADERS.uLoc(rayProg, "u_ModelRot"), rots);
             }
         }
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_ModelPartCount"), modelPartCount);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_ModelPartCount"), modelPartCount);
 
-        // Experimental (Non-Recommended): Targeted sub-voxel boxes for weird-shaped blocks
-        int subBoxCount = 0;
-        if (VoxelRayConfig.CLIENT.enableComplexBlockRays.get()) {
-            float[] mins = new float[VoxelRayShaderProgram.MAX_COMPLEX_BOXES * 3];
-            float[] maxs = new float[VoxelRayShaderProgram.MAX_COMPLEX_BOXES * 3];
-            subBoxCount = collectComplexBlockSubBoxes(level, camPos, mins, maxs);
-            if (subBoxCount > 0) {
-                GL20.glUniform3fv(GL20.glGetUniformLocation(rayProg, "u_SubBoxMin"), mins);
-                GL20.glUniform3fv(GL20.glGetUniformLocation(rayProg, "u_SubBoxMax"), maxs);
-            }
-        }
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_SubBoxCount"), subBoxCount);
+
         boolean debugVoxelOn = VoxelRayConfig.CLIENT.debugVoxelView.get();
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_DebugVoxelView"), debugVoxelOn ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(rayProg, "u_RayLockActive"), rayLockActive ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_DebugVoxelView"), debugVoxelOn ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(rayProg, "u_RayLockActive"), rayLockActive ? 1 : 0);
         if (rayLockActive) {
-            GL20.glUniform3f(GL20.glGetUniformLocation(rayProg, "u_LockedCamPos"),
+            GL20.glUniform3f(SHADERS.uLoc(rayProg, "u_LockedCamPos"),
                     (float) lockedCamPos.x, (float) lockedCamPos.y, (float) lockedCamPos.z);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer lBuf = stack.mallocFloat(16);
                 lockedProjView.get(lBuf);
-                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(rayProg, "u_LockedProjView"), false, lBuf);
+                GL20.glUniformMatrix4fv(SHADERS.uLoc(rayProg, "u_LockedProjView"), false, lBuf);
             }
         }
 
@@ -720,26 +670,26 @@ public final class VoxelRayRenderer {
             GL11.glViewport(0, 0, SHADERS.getShadowWidth(), SHADERS.getShadowHeight());
             int dlProg = SHADERS.getDynLightProgram();
             GL20.glUseProgram(dlProg);
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_SceneDepth"), 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_VoxelTree"), 1);
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_SceneDepth"), 0);
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_VoxelTree"), 1);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, dlListTexId);
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_DynLightListTex"), 2);
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_DynLightListTex"), 2);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matBuf = stack.mallocFloat(16);
                 invProjView.get(matBuf);
-                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(dlProg, "u_InvProjView"), false, matBuf);
+                GL20.glUniformMatrix4fv(SHADERS.uLoc(dlProg, "u_InvProjView"), false, matBuf);
             }
-            GL20.glUniform3f(GL20.glGetUniformLocation(dlProg, "u_CameraPos"),
+            GL20.glUniform3f(SHADERS.uLoc(dlProg, "u_CameraPos"),
                     (float) camPos.x, (float) camPos.y, (float) camPos.z);
-            GL20.glUniform3i(GL20.glGetUniformLocation(dlProg, "u_GridMinBlock"),
+            GL20.glUniform3i(SHADERS.uLoc(dlProg, "u_GridMinBlock"),
                     TREE_BUILDER.getGridMinBlockX(), TREE_BUILDER.getGridMinBlockY(), TREE_BUILDER.getGridMinBlockZ());
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_EarlyRayStop"),
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_EarlyRayStop"),
                     VoxelRayConfig.CLIENT.earlyRayStop.get() ? 1 : 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(dlProg, "u_DynLightCount"), dynLightCount);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dlProg, "u_DynAreaHalfBlocks"),
+            GL20.glUniform1i(SHADERS.uLoc(dlProg, "u_DynLightCount"), dynLightCount);
+            GL20.glUniform1f(SHADERS.uLoc(dlProg, "u_DynAreaHalfBlocks"),
                     (VoxelRayConfig.CLIENT.dynamicLightChunkRadius.get() * 0.5f) * 16.0f);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         }
@@ -751,27 +701,27 @@ public final class VoxelRayRenderer {
             GL11.glViewport(0, 0, SHADERS.getShadowWidth(), SHADERS.getShadowHeight());
             int csProg = SHADERS.getColoredSunProgram();
             GL20.glUseProgram(csProg);
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_SceneDepth"), 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_VoxelTree"), 1);
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_SceneDepth"), 0);
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_VoxelTree"), 1);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, coloredGlassTexId);
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_ColoredGlassGrid"), 2);
-            GL20.glUniform3i(GL20.glGetUniformLocation(csProg, "u_ColoredMin"),
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_ColoredGlassGrid"), 2);
+            GL20.glUniform3i(SHADERS.uLoc(csProg, "u_ColoredMin"),
                     COLORED_GLASS_BUILDER.getMinX(), COLORED_GLASS_BUILDER.getMinY(), COLORED_GLASS_BUILDER.getMinZ());
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matBuf = stack.mallocFloat(16);
                 invProjView.get(matBuf);
-                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(csProg, "u_InvProjView"), false, matBuf);
+                GL20.glUniformMatrix4fv(SHADERS.uLoc(csProg, "u_InvProjView"), false, matBuf);
             }
-            GL20.glUniform3f(GL20.glGetUniformLocation(csProg, "u_CameraPos"),
+            GL20.glUniform3f(SHADERS.uLoc(csProg, "u_CameraPos"),
                     (float) camPos.x, (float) camPos.y, (float) camPos.z);
-            GL20.glUniform3f(GL20.glGetUniformLocation(csProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_PerAreaSun"),
+            GL20.glUniform3f(SHADERS.uLoc(csProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_PerAreaSun"),
                     VoxelRayConfig.CLIENT.perAreaSun.get() ? 1 : 0);
-            GL20.glUniform3i(GL20.glGetUniformLocation(csProg, "u_GridMinBlock"),
+            GL20.glUniform3i(SHADERS.uLoc(csProg, "u_GridMinBlock"),
                     TREE_BUILDER.getGridMinBlockX(), TREE_BUILDER.getGridMinBlockY(), TREE_BUILDER.getGridMinBlockZ());
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
-            GL20.glUniform1i(GL20.glGetUniformLocation(csProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
+            GL20.glUniform1i(SHADERS.uLoc(csProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         }
 
@@ -779,37 +729,46 @@ public final class VoxelRayRenderer {
         boolean waterReflectRan = waterReflectReady && !inFluid && SHADERS.getWaterReflectProgram() != 0;
         if (waterReflectRan) {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, SHADERS.getWaterReflectFbo());
-            GL11.glViewport(0, 0, 64, 32);
+            GL11.glViewport(0, 0, 192, 96);
             int wrProg = SHADERS.getWaterReflectProgram();
             GL20.glUseProgram(wrProg);
-            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_SceneDepth"), 0);
-            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_VoxelTree"), 1);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_SceneDepth"), 0);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_VoxelTree"), 1);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, waterGridTexId);
-            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_WaterGrid"), 2);
-            GL20.glUniform3i(GL20.glGetUniformLocation(wrProg, "u_WaterMin"),
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_WaterGrid"), 2);
+            GL20.glUniform3i(SHADERS.uLoc(wrProg, "u_WaterMin"),
                     WATER_REFLECT_BUILDER.getMinX(), WATER_REFLECT_BUILDER.getMinY(), WATER_REFLECT_BUILDER.getMinZ());
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matBuf = stack.mallocFloat(16);
                 invProjView.get(matBuf);
-                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(wrProg, "u_InvProjView"), false, matBuf);
+                GL20.glUniformMatrix4fv(SHADERS.uLoc(wrProg, "u_InvProjView"), false, matBuf);
             }
-            GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_CameraPos"),
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_CameraPos"),
                     (float) camPos.x, (float) camPos.y, (float) camPos.z);
-            GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
-            GL20.glUniform1f(GL20.glGetUniformLocation(wrProg, "u_DayFactor"), dayFactor);
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_SunDir"), sunDirX, sunDirY, sunDirZ);
+            GL20.glUniform1f(SHADERS.uLoc(wrProg, "u_DayFactor"), dayFactor);
             float[] mcFog = RenderSystem.getShaderFogColor();
             float sfR = (mcFog != null && mcFog.length >= 3) ? mcFog[0] : curHazeR;
             float sfG = (mcFog != null && mcFog.length >= 3) ? mcFog[1] : curHazeG;
             float sfB = (mcFog != null && mcFog.length >= 3) ? mcFog[2] : curHazeB;
-            GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_SkyFogColor"), sfR, sfG, sfB);
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_SkyFogColor"), sfR, sfG, sfB);
             Vec3 skyZen = level.getSkyColor(camPos, partialTick);
-            GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_SkyZenithColor"),
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_SkyZenithColor"),
                     (float) skyZen.x, (float) skyZen.y, (float) skyZen.z);
-            GL20.glUniform3i(GL20.glGetUniformLocation(wrProg, "u_GridMinBlock"),
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_DynamicLitTint"), curLitR, curLitG, curLitB);
+            GL20.glUniform3f(SHADERS.uLoc(wrProg, "u_DynamicShadowTint"), curShdR, curShdG, curShdB);
+            GL20.glUniform1f(SHADERS.uLoc(wrProg, "u_Time"), (level.getGameTime() + partialTick) * 0.05f);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_EnableWaterReflect"),
+                    VoxelRayConfig.CLIENT.enableWaterReflections.get() ? 1 : 0);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_EnableFancyWater"),
+                    VoxelRayConfig.CLIENT.enableFancyWater.get() ? 1 : 0);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_EnableReflectedLighting"),
+                    VoxelRayConfig.CLIENT.enableReflectedLighting.get() ? 1 : 0);
+            GL20.glUniform3i(SHADERS.uLoc(wrProg, "u_GridMinBlock"),
                     TREE_BUILDER.getGridMinBlockX(), TREE_BUILDER.getGridMinBlockY(), TREE_BUILDER.getGridMinBlockZ());
-            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
-            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_GridDiameter"), TREE_BUILDER.getGridDiameter());
+            GL20.glUniform1i(SHADERS.uLoc(wrProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         }
 
@@ -828,13 +787,13 @@ public final class VoxelRayRenderer {
 
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getShadowTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(adaptProg, "u_ShadowMask"), 0);
+        GL20.glUniform1i(SHADERS.uLoc(adaptProg, "u_ShadowMask"), 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getPrevAdaptTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(adaptProg, "u_PrevAdapt"), 1);
+        GL20.glUniform1i(SHADERS.uLoc(adaptProg, "u_PrevAdapt"), 1);
 
-        GL20.glUniform1i(GL20.glGetUniformLocation(adaptProg, "u_FirstFrame"),
+        GL20.glUniform1i(SHADERS.uLoc(adaptProg, "u_FirstFrame"),
                 SHADERS.isAdaptFirstFrame() ? 1 : 0);
 
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
@@ -850,83 +809,83 @@ public final class VoxelRayRenderer {
 
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getSceneCopyTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_SceneColor"), 0);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_SceneColor"), 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getShadowTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_ShadowMask"), 1);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_ShadowMask"), 1);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, currentAdaptTex);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_AdaptTex"), 2);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_AdaptTex"), 2);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE3);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getDynLightTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_DynLightTex"), 3);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableDynamicLights"), dynLightsOn ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_DynLightTex"), 3);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableDynamicLights"), dynLightsOn ? 1 : 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE4);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getColoredSunTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_ColoredSunTex"), 4);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_HasColoredSun"), coloredSunRan ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_ColoredSunTex"), 4);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_HasColoredSun"), coloredSunRan ? 1 : 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE5);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, SHADERS.getWaterReflectTex());
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_WaterReflectTex"), 5);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableWaterReflect"), waterReflectRan ? 1 : 0);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_WaterReflectTex"), 5);
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableWaterReflect"), waterReflectRan ? 1 : 0);
 
-        GL20.glUniform2f(GL20.glGetUniformLocation(compProg, "u_ShadowTexelSize"),
+        GL20.glUniform2f(SHADERS.uLoc(compProg, "u_ShadowTexelSize"),
                 1.0f / SHADERS.getShadowWidth(), 1.0f / SHADERS.getShadowHeight());
-        GL20.glUniform2f(GL20.glGetUniformLocation(compProg, "u_ScreenTexelSize"),
+        GL20.glUniform2f(SHADERS.uLoc(compProg, "u_ScreenTexelSize"),
                 1.0f / width, 1.0f / height);
 
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_ShadowStrength"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_ShadowStrength"),
                 VoxelRayConfig.CLIENT.shadowStrength.get().floatValue());
         float ambBright = VoxelRayConfig.CLIENT.ambientBrightness.get().floatValue();
         if (hasHorrorDarkness || isTbsDim) {
             ambBright = Math.min(ambBright, 1.0f);
         }
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_AmbientBrightness"), ambBright);
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_DayFactor"), dayFactor);
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_RainLevel"), rainLevel);
-        GL20.glUniform3f(GL20.glGetUniformLocation(compProg, "u_DynamicLitTint"), curLitR, curLitG, curLitB);
-        GL20.glUniform3f(GL20.glGetUniformLocation(compProg, "u_DynamicShadowTint"), curShdR, curShdG, curShdB);
-        GL20.glUniform3f(GL20.glGetUniformLocation(compProg, "u_DynamicHazeColor"), curHazeR, curHazeG, curHazeB);
-        GL20.glUniform2f(GL20.glGetUniformLocation(compProg, "u_SunScreenPos"), sunScreenX, sunScreenY);
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_SunVisible"), sunVisible);
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_AmbientBrightness"), ambBright);
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_DayFactor"), dayFactor);
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_RainLevel"), rainLevel);
+        GL20.glUniform3f(SHADERS.uLoc(compProg, "u_DynamicLitTint"), curLitR, curLitG, curLitB);
+        GL20.glUniform3f(SHADERS.uLoc(compProg, "u_DynamicShadowTint"), curShdR, curShdG, curShdB);
+        GL20.glUniform3f(SHADERS.uLoc(compProg, "u_DynamicHazeColor"), curHazeR, curHazeG, curHazeB);
+        GL20.glUniform2f(SHADERS.uLoc(compProg, "u_SunScreenPos"), sunScreenX, sunScreenY);
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_SunVisible"), sunVisible);
 
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_SoftShadowBlur"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_SoftShadowBlur"),
                 VoxelRayConfig.CLIENT.softShadowEdgeBlur.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableGodRays"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableGodRays"),
                 VoxelRayConfig.CLIENT.enableGodRays.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableContactAo"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableContactAo"),
                 VoxelRayConfig.CLIENT.enableContactAo.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableBloom"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableBloom"),
                 VoxelRayConfig.CLIENT.enableBloom.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableAtmoHaze"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableAtmoHaze"),
                 VoxelRayConfig.CLIENT.enableAtmoHaze.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableWetSheen"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableWetSheen"),
                 VoxelRayConfig.CLIENT.enableWetSheen.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableSubtleDof"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableSubtleDof"),
                 VoxelRayConfig.CLIENT.enableSubtleDof.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableVignette"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableVignette"),
                 VoxelRayConfig.CLIENT.enableVignette.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableAces"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_EnableAces"),
                 VoxelRayConfig.CLIENT.enableAcesTonemap.get() ? 1 : 0);
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_DebugOverlayMode"),
+        GL20.glUniform1i(SHADERS.uLoc(compProg, "u_DebugOverlayMode"),
                 (debugVoxelOn || rayLockActive) ? 1 : 0);
 
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_Exposure"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_Exposure"),
                 VoxelRayConfig.CLIENT.exposure.get().floatValue());
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_Contrast"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_Contrast"),
                 VoxelRayConfig.CLIENT.contrast.get().floatValue());
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_Saturation"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_Saturation"),
                 VoxelRayConfig.CLIENT.saturation.get().floatValue());
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_Vibrance"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_Vibrance"),
                 VoxelRayConfig.CLIENT.vibrance.get().floatValue());
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_SunlitBrightness"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_SunlitBrightness"),
                 VoxelRayConfig.CLIENT.sunlitBrightness.get().floatValue());
-        GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_ColorWarmth"),
+        GL20.glUniform1f(SHADERS.uLoc(compProg, "u_ColorWarmth"),
                 VoxelRayConfig.CLIENT.colorWarmth.get().floatValue());
 
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
@@ -1026,7 +985,7 @@ public final class VoxelRayRenderer {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matBuf = stack.mallocFloat(16);
             liveProjView.get(matBuf);
-            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(SHADERS.getLineProgram(), "u_ProjView"), false, matBuf);
+            GL20.glUniformMatrix4fv(SHADERS.uLoc(SHADERS.getLineProgram(), "u_ProjView"), false, matBuf);
             FloatBuffer vBuf = stack.mallocFloat(vc * 6);
             vBuf.put(verts, 0, vc * 6).flip();
             GL30.glBindVertexArray(SHADERS.getLineVao());

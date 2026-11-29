@@ -3,27 +3,37 @@ package com.voxelray.config;
 import com.voxelray.render.VoxelRayRenderer;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 4-tab native NeoForge configuration screen for Lossless Shaders:
- * Tab 0: Main | Tab 1: Fancy | Tab 2: Experimental! | Tab 3: Debug
+ * Polished dark-glass 5-tab settings screen for Lossless Shaders v1.2:
+ * Main | Fancy | Feel | Exp! | Debug
+ * Includes both native hover tooltips and a touch-friendly live description card at the bottom.
  */
 public final class VoxelRayConfigScreen extends Screen {
     private static final List<String> PRESETS = List.of("potato", "less_potato", "optimized", "least_potato");
     private static final List<String> FEEL_PRESETS = List.of("original", "realistic", "horror", "vibrant", "cinematic", "dreamy");
+
     private final Screen parent;
     private String selectedPreset = "optimized";
     private int activeTab = 0;
 
+    private final Map<AbstractWidget, String> descriptions = new LinkedHashMap<>();
+    private String lastTappedDesc = null;
+
     public VoxelRayConfigScreen(Screen parent) {
-        super(Component.literal("Lossless Shaders Settings"));
+        super(Component.literal("Lossless Shaders v1.2"));
         this.parent = parent;
     }
 
@@ -60,35 +70,51 @@ public final class VoxelRayConfigScreen extends Screen {
         };
     }
 
+    private <W extends AbstractWidget> W addDescribed(W widget, String desc) {
+        widget.setTooltip(Tooltip.create(Component.literal(desc)));
+        descriptions.put(widget, desc);
+        return addRenderableWidget(widget);
+    }
+
     @Override
     protected void init() {
+        descriptions.clear();
         int centerX = this.width / 2;
         int tabW = 60;
-        int tabGap = 3;
+        int tabGap = 4;
         int totalTabW = tabW * 5 + tabGap * 4;
         int startTabX = centerX - totalTabW / 2;
-        int tabY = 24;
+        int tabY = 26;
 
         String[] labels = {"Main", "Fancy", "Feel", "Exp!", "Debug"};
+        String[] tabDescs = {
+                "Core raytracing resolution, fog, shadow strength, and performance presets.",
+                "Visual effects: water reflections, fancy water, colored glass light, bloom, and god rays.",
+                "Art-style mood presets (Original, Realistic, Horror, Vibrant, Cinematic, Dreamy) and color tuning.",
+                "Experimental & Beta features: 4x4x4 micro-voxels, raytraced dynamic lights, and 3D entity shadows.",
+                "Developer visualization tools: 64-tree voxel overlay and /debug ray lock 2nd camera."
+        };
         for (int i = 0; i < 5; i++) {
             final int tabIdx = i;
-            String lbl = (activeTab == i) ? ("[" + labels[i] + "]") : labels[i];
-            addRenderableWidget(Button.builder(Component.literal(lbl), b -> {
+            String lbl = (activeTab == i) ? ("\u00A7b" + labels[i]) : labels[i];
+            Button tabBtn = Button.builder(Component.literal(lbl), b -> {
                 activeTab = tabIdx;
+                lastTappedDesc = tabDescs[tabIdx];
                 this.rebuildWidgets();
-            }).bounds(startTabX + i * (tabW + tabGap), tabY, tabW, 18).build());
+            }).bounds(startTabX + i * (tabW + tabGap), tabY, tabW, 18).build();
+            addDescribed(tabBtn, tabDescs[i]);
         }
 
-        int colW = 152;
+        int colW = 154;
         int gap = 8;
         int leftX = centerX - colW - gap / 2;
         int rightX = centerX + gap / 2;
-        int btnH = 20;
-        int step = 24;
-        int y = 50;
+        int btnH = 19;
+        int step = 21;
+        int y = 52;
 
         if (activeTab == 0) {
-            addRenderableWidget(CycleButton.<String>builder(val -> Component.literal(presetLabel(val)))
+            addDescribed(CycleButton.<String>builder(val -> Component.literal(presetLabel(val)))
                     .withValues(PRESETS)
                     .withInitialValue(selectedPreset)
                     .create(leftX, y, colW, btnH,
@@ -96,15 +122,21 @@ public final class VoxelRayConfigScreen extends Screen {
                             (btn, val) -> {
                                 selectedPreset = val;
                                 VoxelRayConfig.applyPreset(val);
+                                lastTappedDesc = "Applied performance preset: " + presetLabel(val) + ".";
                                 this.rebuildWidgets();
-                            }));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enabled.get())
+                            }),
+                    "Performance preset: Potato (fastest 4x4), Less Potato, Optimized (balanced 3x3), or Least Potato (full 1x1).");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enabled.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Shaders"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enabled.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enabled.set(val);
+                                lastTappedDesc = "Master switch for all Lossless Shaders passes.";
+                            }),
+                    "Master switch to turn Lossless Shaders completely ON or OFF.");
             y += step;
 
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(switch (val) {
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(switch (val) {
                         case 1 -> "1x1 px";
                         case 2 -> "2x2 px";
                         case 3 -> "3x3 px";
@@ -114,64 +146,96 @@ public final class VoxelRayConfigScreen extends Screen {
                     .withInitialValue(VoxelRayConfig.CLIENT.downscaleFactor.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("Ray Grid"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.downscaleFactor.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.downscaleFactor.set(val);
+                                lastTappedDesc = "Ray grid set to " + val + "x" + val + " pixels per ray.";
+                            }),
+                    "Pixels traced per ray: 1x1 is native sharpness; 2x2, 3x3, and 4x4 run 4x-16x faster with bilateral upsampling.");
 
             List<Double> strengthVals = List.of(0.15, 0.25, 0.35, 0.44, 0.55, 0.65, 0.75);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(strengthVals)
                     .withInitialValue(nearest(strengthVals, VoxelRayConfig.CLIENT.shadowStrength.get()))
                     .create(rightX, y, colW, btnH,
                             Component.literal("Shadow Str"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.shadowStrength.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.shadowStrength.set(val);
+                                lastTappedDesc = "Shadow darkening strength set to " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "How dark raytraced shadows are (non-stackable). Lower = airy shadows, higher = deep dramatic shadows.");
             y += step;
 
-            addRenderableWidget(CycleButton.<Boolean>builder(val -> Component.literal(val ? "Per-Area" : "Parallel"))
+            addDescribed(CycleButton.<Boolean>builder(val -> Component.literal(val ? "Per-Area" : "Parallel"))
                     .withValues(List.of(true, false))
                     .withInitialValue(VoxelRayConfig.CLIENT.perAreaSun.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("Sun Mode"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.perAreaSun.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.perAreaSun.set(val);
+                                lastTappedDesc = val ? "Per-Area sun: fixed sky position per 512x512 region." : "Parallel sun: uniform directional rays everywhere.";
+                            }),
+                    "Per-Area anchors where the sun sits in the sky per 512x512 world region; Parallel uses uniform rays everywhere.");
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.softShadowEdgeBlur.get())
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.softShadowEdgeBlur.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Edge Blur"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.softShadowEdgeBlur.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.softShadowEdgeBlur.set(val);
+                                lastTappedDesc = "Softly blurs only the boundary where shadow and sunlight meet.";
+                            }),
+                    "Softens only the transition edge where shadow meets sunlight without blurring textures (OFF by default).");
             y += step;
 
             List<Integer> stepVals = List.of(24, 36, 48, 64, 80);
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(val + " steps"))
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + " steps"))
                     .withValues(stepVals)
                     .withInitialValue(nearest(stepVals, VoxelRayConfig.CLIENT.maxRaySteps.get()))
                     .create(leftX, y, colW, btnH,
                             Component.literal("Ray Dist"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.maxRaySteps.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.maxRaySteps.set(val);
+                                lastTappedDesc = "Max ray distance set to " + val + " voxel steps.";
+                            }),
+                    "Maximum blocks each sunlight ray marches through the 64-tree before stopping. Higher casts longer cliff shadows.");
+
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableDistanceFog.get())
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("Dist Fog"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableDistanceFog.set(val);
+                                lastTappedDesc = "Native sky-matched distance fog hides far shadow aliasing.";
+                            }),
+                    "Native Minecraft sky-matched distance fog; the shadow renderer ignores everything inside the fog for extra FPS.");
+            y += step;
+
+            List<Integer> fogVals = List.of(3, 4, 5, 6, 7, 8, 10, 12, 16);
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + " ch"))
+                    .withValues(fogVals)
+                    .withInitialValue(nearest(fogVals, VoxelRayConfig.CLIENT.fogDistanceChunks.get()))
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("Fog Dist"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.fogDistanceChunks.set(val);
+                                lastTappedDesc = "Distance fog set to " + val + " chunks.";
+                            }),
+                    "Distance in chunks where native distance fog reaches full blend (default 7 chunks).");
 
             List<Double> tintVals = List.of(0.0, 0.5, 1.0, 1.5);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(tintVals)
                     .withInitialValue(nearest(tintVals, VoxelRayConfig.CLIENT.dynamicTintIntensity.get()))
                     .create(rightX, y, colW, btnH,
                             Component.literal("Dyn Tint"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.dynamicTintIntensity.set(val)));
-            y += step;
-
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableDistanceFog.get())
-                    .create(leftX, y, colW, btnH,
-                            Component.literal("Dist Fog"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableDistanceFog.set(val)));
-
-            List<Integer> fogVals = List.of(3, 4, 5, 6, 7, 8, 10, 12, 16);
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(val + " ch"))
-                    .withValues(fogVals)
-                    .withInitialValue(nearest(fogVals, VoxelRayConfig.CLIENT.fogDistanceChunks.get()))
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("Fog Dist"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.fogDistanceChunks.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.dynamicTintIntensity.set(val);
+                                lastTappedDesc = "Biome, weather, and time-of-day tint strength: " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "Strength of dynamic biome, weather, and sunrise/sunset color tinting (0% = neutral, 100% = default).");
             y += step;
 
             double curBright = VoxelRayConfig.CLIENT.ambientBrightness.get();
             double normBright = Math.max(0.0, Math.min(1.0, (curBright - 0.50) / 1.30));
-            addRenderableWidget(new AbstractSliderButton(leftX, y, colW * 2 + gap, btnH,
+            addDescribed(new AbstractSliderButton(leftX, y, colW * 2 + gap, btnH,
                     Component.literal("Ambient Brightness: " + (int) Math.round(curBright * 100) + "%"), normBright) {
                 @Override
                 protected void updateMessage() {
@@ -183,129 +247,217 @@ public final class VoxelRayConfigScreen extends Screen {
                 protected void applyValue() {
                     double val = Math.round((0.50 + this.value * 1.30) * 100.0) / 100.0;
                     VoxelRayConfig.CLIENT.ambientBrightness.set(val);
+                    lastTappedDesc = "Overall scene brightness multiplier: " + (int) Math.round(val * 100) + "%.";
                 }
-            });
+            }, "Overall scene brightness multiplier (50% darker up to 180% brighter).");
+
         } else if (activeTab == 1) {
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableGodRays.get())
+            // FANCY TAB
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWaterReflections.get())
                     .create(leftX, y, colW, btnH,
-                            Component.literal("God Rays"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableGodRays.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableContactAo.get())
+                            Component.literal("Water Reflect"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableWaterReflections.set(val);
+                                lastTappedDesc = "Faint high-res voxel-bounced sky and forest reflections on still water.";
+                            }),
+                    "Casts bounced rays off still (non-moving) water into the 64-tree to reflect the sky and textured forests/blocks.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableFancyWater.get())
                     .create(rightX, y, colW, btnH,
-                            Component.literal("Contact AO"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableContactAo.set(val)));
+                            Component.literal("Fancy Water"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableFancyWater.set(val);
+                                lastTappedDesc = "Adds calm animated water shimmer, depth tinting, and sunlit water sparkle.";
+                            }),
+                    "Upgrades still water with gentle animated surface shimmer, shallow-to-deep color tinting, and sun glints.");
             y += step;
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableBloom.get())
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableReflectedLighting.get())
                     .create(leftX, y, colW, btnH,
-                            Component.literal("Bloom Glow"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableBloom.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAtmoHaze.get())
+                            Component.literal("Refl Lighting"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableReflectedLighting.set(val);
+                                lastTappedDesc = "Computes sunlight/shadow lighting on non-sky blocks inside water reflections.";
+                            }),
+                    "Traces a secondary sun ray on every reflected block so sunlit vs. shadowed trees and cliffs look accurate in water.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableColoredLight.get())
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("Colored Light"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableColoredLight.set(val);
+                                lastTappedDesc = "Stained glass, slime, and honey within 4 chunks tint and softly dim sunlight.";
+                            }),
+                    "Sunlight passing through stained glass, slime, or honey within 4 chunks tints to that block's color; clear glass is ignored.");
+            y += step;
+
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableBloom.get())
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("Sunlit Bloom"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableBloom.set(val);
+                                lastTappedDesc = "Soft golden bloom glow specifically on bright sunlit surfaces.";
+                            }),
+                    "Adds a warm 8-tap golden bloom halo to sunlit highlights while keeping shadowed areas crisp.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableGodRays.get())
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("God Rays"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableGodRays.set(val);
+                                lastTappedDesc = "Volumetric sun shafts streaming past trees and overhangs.";
+                            }),
+                    "Screen-space volumetric sun shafts radiating from the sun when looking near it.");
+            y += step;
+
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableContactAo.get())
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("Contact AO"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableContactAo.set(val);
+                                lastTappedDesc = "Subtle ambient occlusion darkening in block corners and crevices.";
+                            }),
+                    "Adds lightweight depth-based corner darkening in tight block crevices (ignores thin grass/ferns).");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAtmoHaze.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Atmo Haze"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableAtmoHaze.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableAtmoHaze.set(val);
+                                lastTappedDesc = "Subtle far-horizon atmospheric color haze.";
+                            }),
+                    "Applies a gentle biome-tinted atmospheric haze to distant horizon terrain.");
             y += step;
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWetSheen.get())
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWetSheen.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("Rain Sheen"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableWetSheen.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubtleDof.get())
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableWetSheen.set(val);
+                                lastTappedDesc = "Glossy sky-reflection sheen on ground surfaces during rain.";
+                            }),
+                    "Adds a subtle wet sky-reflection sheen to upward-facing blocks while it is raining.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubtleDof.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Far DOF"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableSubtleDof.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableSubtleDof.set(val);
+                                lastTappedDesc = "Gentle cinematic softening of distant horizon pixels.";
+                            }),
+                    "Softly blurs very distant horizon pixels for a subtle depth-of-field look.");
             y += step;
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAcesTonemap.get())
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAcesTonemap.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("ACES"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableAcesTonemap.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableVignette.get())
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableAcesTonemap.set(val);
+                                lastTappedDesc = "Filmic ACES tone mapping prevents bright highlights from clipping.";
+                            }),
+                    "Applies filmic ACES tone mapping for rich highlight roll-off and balanced contrast.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableVignette.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Vignette"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableVignette.set(val)));
-            y += step;
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableVignette.set(val);
+                                lastTappedDesc = "Subtle cinematic darkening around the outer edges of the screen.";
+                            }),
+                    "Darkens the outer corners of the screen gently for a cinematic or horror mood.");
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableColoredLight.get())
-                    .create(leftX, y, colW, btnH,
-                            Component.literal("Colored Light"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableColoredLight.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWaterReflections.get())
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("Water Reflect"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableWaterReflections.set(val)));
         } else if (activeTab == 2) {
             // FEEL / ART-STYLE TAB
             String curFeel = VoxelRayConfig.CLIENT.feelPreset.get();
             if (!FEEL_PRESETS.contains(curFeel)) curFeel = "original";
-            addRenderableWidget(CycleButton.<String>builder(val -> Component.literal(feelLabel(val)))
+            addDescribed(CycleButton.<String>builder(val -> Component.literal(feelLabel(val)))
                     .withValues(FEEL_PRESETS)
                     .withInitialValue(curFeel)
                     .create(leftX, y, colW * 2 + gap, btnH,
                             Component.literal("Feel Preset"),
                             (btn, val) -> {
                                 VoxelRayConfig.applyFeelPreset(val);
+                                lastTappedDesc = "Applied Feel preset: " + feelLabel(val) + ".";
                                 this.rebuildWidgets();
-                            }));
+                            }),
+                    "Art-style mood presets: Original (painterly), Realistic (neutral), Horror (cold/dark), Vibrant, Cinematic, or Dreamy.");
             y += step;
 
             List<Double> sunVals = List.of(0.85, 0.95, 1.00, 1.08, 1.15, 1.25, 1.35);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(sunVals)
                     .withInitialValue(nearest(sunVals, VoxelRayConfig.CLIENT.sunlitBrightness.get()))
                     .create(leftX, y, colW, btnH,
                             Component.literal("Sunlit Bright"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.sunlitBrightness.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.sunlitBrightness.set(val);
+                                lastTappedDesc = "Sunlit surface brightness boost: " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "Extra brightness boost applied exclusively to sunlit surfaces without brightening shadows.");
 
             List<Double> warmVals = List.of(-0.30, -0.20, -0.10, 0.0, 0.10, 0.20, 0.30);
-            addRenderableWidget(CycleButton.<Double>builder(val -> {
+            addDescribed(CycleButton.<Double>builder(val -> {
                         int pct = (int) Math.round(val * 100);
                         return Component.literal(pct > 0 ? ("+" + pct + "% Warm") : (pct < 0 ? (pct + "% Cool") : "Neutral"));
                     })
                     .withValues(warmVals)
                     .withInitialValue(nearest(warmVals, VoxelRayConfig.CLIENT.colorWarmth.get()))
                     .create(rightX, y, colW, btnH,
-                            Component.literal("Temp"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.colorWarmth.set(val)));
+                            Component.literal("Color Temp"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.colorWarmth.set(val);
+                                lastTappedDesc = "Color temperature shifted toward cool blue or warm gold.";
+                            }),
+                    "Shifts overall color temperature cooler (icy/horror blue) or warmer (golden sunset amber).");
             y += step;
 
             List<Double> satVals = List.of(0.55, 0.70, 0.85, 1.00, 1.08, 1.25, 1.40);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(satVals)
                     .withInitialValue(nearest(satVals, VoxelRayConfig.CLIENT.saturation.get()))
                     .create(leftX, y, colW, btnH,
                             Component.literal("Saturation"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.saturation.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.saturation.set(val);
+                                lastTappedDesc = "Color saturation set to " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "Controls overall color intensity (low = muted horror/realistic, high = lush vibrant colors).");
 
             List<Double> conVals = List.of(0.85, 0.95, 1.00, 1.04, 1.14, 1.24, 1.35);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(conVals)
                     .withInitialValue(nearest(conVals, VoxelRayConfig.CLIENT.contrast.get()))
                     .create(rightX, y, colW, btnH,
                             Component.literal("Contrast"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.contrast.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.contrast.set(val);
+                                lastTappedDesc = "Image contrast set to " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "Controls separation between darks and brights (low = soft dreamy look, high = punchy cinematic/horror).");
             y += step;
 
             List<Double> shdVals = List.of(0.20, 0.30, 0.44, 0.55, 0.68, 0.75);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(shdVals)
                     .withInitialValue(nearest(shdVals, VoxelRayConfig.CLIENT.shadowStrength.get()))
                     .create(leftX, y, colW, btnH,
                             Component.literal("Shadow Str"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.shadowStrength.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.shadowStrength.set(val);
+                                lastTappedDesc = "Shadow strength set to " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "How deep shadows appear relative to sunlit ground.");
 
             List<Double> tintVals = List.of(0.0, 0.5, 0.85, 1.0, 1.25, 1.5);
-            addRenderableWidget(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
+            addDescribed(CycleButton.<Double>builder(val -> Component.literal((int) Math.round(val * 100) + "%"))
                     .withValues(tintVals)
                     .withInitialValue(nearest(tintVals, VoxelRayConfig.CLIENT.dynamicTintIntensity.get()))
                     .create(rightX, y, colW, btnH,
                             Component.literal("Tint Str"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.dynamicTintIntensity.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.dynamicTintIntensity.set(val);
+                                lastTappedDesc = "Dynamic biome/time tint strength: " + (int) Math.round(val * 100) + "%.";
+                            }),
+                    "Strength of automatic warm-sun / cool-shadow biome and time-of-day color tinting.");
             y += step;
 
             double curBright = VoxelRayConfig.CLIENT.ambientBrightness.get();
             double normBright = Math.max(0.0, Math.min(1.0, (curBright - 0.50) / 1.30));
-            addRenderableWidget(new AbstractSliderButton(leftX, y, colW * 2 + gap, btnH,
+            addDescribed(new AbstractSliderButton(leftX, y, colW * 2 + gap, btnH,
                     Component.literal("Ambient Brightness: " + (int) Math.round(curBright * 100) + "%"), normBright) {
                 @Override
                 protected void updateMessage() {
@@ -317,21 +469,70 @@ public final class VoxelRayConfigScreen extends Screen {
                 protected void applyValue() {
                     double val = Math.round((0.50 + this.value * 1.30) * 100.0) / 100.0;
                     VoxelRayConfig.CLIENT.ambientBrightness.set(val);
+                    lastTappedDesc = "Ambient brightness set to " + (int) Math.round(val * 100) + "%.";
                 }
-            });
+            }, "Overall scene brightness multiplier (50% darker up to 180% brighter).");
+
         } else if (activeTab == 3) {
-            y += 18;
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enablePlayerTargetedRays.get())
+            // EXPERIMENTAL / BETA TAB (cleaned up — Weird Blocks removed in favor of Micro-Voxels!)
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubBlockVoxels.get())
                     .create(leftX, y, colW, btnH,
-                            Component.literal("Player 3D Rays"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enablePlayerTargetedRays.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableEntityTargetedRays.get())
+                            Component.literal("Micro-Voxels"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableSubBlockVoxels.set(val);
+                                lastTappedDesc = "4x4x4 sub-block voxels for exact fence, stair, slab, wall, and door shadows.";
+                            }),
+                    "Subdivides nearby blocks into 4x4x4 micro-voxels (64 sub-voxels/block) so fences, stairs, slabs, and doors cast exact shadows.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.earlyRayStop.get())
                     .create(rightX, y, colW, btnH,
-                            Component.literal("All Entity Rays"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableEntityTargetedRays.set(val)));
+                            Component.literal("[BETA] Early Stop"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.earlyRayStop.set(val);
+                                lastTappedDesc = "Stops rays immediately on first solid hit for maximum FPS.";
+                            }),
+                    "Stops rays on the very first solid block hit for best speed (ON by default).");
             y += step;
 
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(switch (val) {
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableDynamicLights.get())
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("[BETA] Dyn Light"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableDynamicLights.set(val);
+                                lastTappedDesc = "Raytraced stackable colored lights for torches, lanterns, lava, and held items.";
+                            }),
+                    "Unoptimized Beta: scans nearby chunks for torches, lanterns, lava, and held lights and casts colored raytraced light.");
+            List<Integer> dlVals = List.of(2, 4, 6, 8);
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + "x" + val + " ch"))
+                    .withValues(dlVals)
+                    .withInitialValue(nearest(dlVals, VoxelRayConfig.CLIENT.dynamicLightChunkRadius.get()))
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("Light Area"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.dynamicLightChunkRadius.set(val);
+                                lastTappedDesc = "Dynamic Light scan area set to " + val + "x" + val + " chunks.";
+                            }),
+                    "Chunk grid size around you scanned for Beta Dynamic Lights (outside this area, lights remain vanilla).");
+            y += step;
+
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enablePlayerTargetedRays.get())
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("Player 3D Rays"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enablePlayerTargetedRays.set(val);
+                                lastTappedDesc = "Traces articulated 3D limb and held-item shadows for your player.";
+                            }),
+                    "Traces sun rays against your player's posed 3D limbs, head, and held mainhand/offhand items.");
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableEntityTargetedRays.get())
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("Entity 3D Rays"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.enableEntityTargetedRays.set(val);
+                                lastTappedDesc = "Traces articulated 3D limb and held-item shadows for nearby mobs.";
+                            }),
+                    "Traces sun rays against posed 3D models and held items of nearby entities (higher GPU cost).");
+            y += step;
+
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(switch (val) {
                         case 0 -> "Low (2 parts)";
                         case 1 -> "Med (4 parts)";
                         default -> "High (6 limbs)";
@@ -340,68 +541,58 @@ public final class VoxelRayConfigScreen extends Screen {
                     .withInitialValue(VoxelRayConfig.CLIENT.entityRayAccuracy.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("Entity Acc"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.entityRayAccuracy.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.entityRayAccuracy.set(val);
+                                lastTappedDesc = "Controls how many articulated body parts are traced per entity.";
+                            }),
+                    "Number of oriented 3D body parts traced per entity (Low = head+torso, Med = +legs, High = +arms).");
 
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(val + " chunks"))
+            addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + " chunks"))
                     .withValues(List.of(1, 2, 3, 4, 5, 6))
                     .withInitialValue(VoxelRayConfig.CLIENT.entityRayChunkRadius.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Entity Rad"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.entityRayChunkRadius.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.entityRayChunkRadius.set(val);
+                                lastTappedDesc = "Entity 3D shadow tracing radius set to " + val + " chunks.";
+                            }),
+                    "Chunk radius around you within which nearby entities cast 3D model shadows.");
             y += step;
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.includeModdedEntities.get())
-                    .create(leftX, y, colW, btnH,
-                            Component.literal("Mod Entities"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.includeModdedEntities.set(val)));
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.includeModdedEntities.get())
+                    .create(leftX, y, colW * 2 + gap, btnH,
+                            Component.literal("Include Modded Entities"),
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.includeModdedEntities.set(val);
+                                lastTappedDesc = "Include non-vanilla modded mobs in 3D entity shadow tracing.";
+                            }),
+                    "When ON, non-vanilla modded mobs also cast articulated 3D shadows (may cost extra FPS in heavy modpacks).");
 
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableComplexBlockRays.get())
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("Weird Blocks!"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableComplexBlockRays.set(val)));
-            y += step;
-
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubBlockVoxels.get())
-                    .create(leftX, y, colW, btnH,
-                            Component.literal("Micro-Voxels"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableSubBlockVoxels.set(val)));
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.earlyRayStop.get())
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("[BETA] Early Stop"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.earlyRayStop.set(val)));
-            y += step;
-
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableDynamicLights.get())
-                    .create(leftX, y, colW, btnH,
-                            Component.literal("[BETA] Dynamic Light"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.enableDynamicLights.set(val)));
-            List<Integer> dlVals = List.of(2, 4, 6, 8);
-            addRenderableWidget(CycleButton.<Integer>builder(val -> Component.literal(val + "x" + val + " ch"))
-                    .withValues(dlVals)
-                    .withInitialValue(nearest(dlVals, VoxelRayConfig.CLIENT.dynamicLightChunkRadius.get()))
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("Light Area"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.dynamicLightChunkRadius.set(val)));
         } else {
             // DEBUG TAB
-            y += 18;
-            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.debugVoxelView.get())
+            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.debugVoxelView.get())
                     .create(leftX, y, colW * 2 + gap, btnH,
                             Component.literal("Voxelization Overlay View"),
-                            (btn, val) -> VoxelRayConfig.CLIENT.debugVoxelView.set(val)));
+                            (btn, val) -> {
+                                VoxelRayConfig.CLIENT.debugVoxelView.set(val);
+                                lastTappedDesc = "Visualizes the 64-tree voxel cells and 4x4x4 micro-voxels in world space.";
+                            }),
+                    "Highlights occupied 64-tree voxels (green/cyan) and 4x4x4 micro-voxels (magenta) directly in world space.");
             y += step + 4;
 
             boolean locked = VoxelRayRenderer.isRayLockActive();
-            addRenderableWidget(Button.builder(
+            addDescribed(Button.builder(
                     Component.literal(locked ? "Unlock Ray Camera (/debug ray lock)" : "Lock 2nd Ray Camera (/debug ray lock)"),
                     btn -> {
                         VoxelRayRenderer.toggleRayLockFromUi();
+                        lastTappedDesc = "Locks a 2nd camera where you were looking so you can walk around and inspect live 3D rays!";
                         this.rebuildWidgets();
-                    }).bounds(leftX, y, colW * 2 + gap, btnH).build());
+                    }).bounds(leftX, y, colW * 2 + gap, btnH).build(),
+                    "Locks a second camera frustum where you were looking and renders live 3D primary & sun rays as you walk around.");
         }
 
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, btn -> onClose())
-                .bounds(centerX - 100, this.height - 28, 200, btnH)
+                .bounds(centerX - 80, this.height - 24, 160, 18)
                 .build());
     }
 
@@ -415,16 +606,54 @@ public final class VoxelRayConfigScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        int centerX = this.width / 2;
+        int panelW = 336;
+        int panelX = centerX - panelW / 2;
+        int panelTop = 6;
+        int panelBottom = this.height - 4;
+
+        // Sleek translucent dark-glass backdrop panel with crisp subtle border
+        graphics.fill(panelX, panelTop, panelX + panelW, panelBottom, 0xCC0D1117);
+        graphics.fill(panelX, panelTop, panelX + panelW, panelTop + 1, 0x9938BDF8);
+        graphics.fill(panelX, panelBottom - 1, panelX + panelW, panelBottom, 0x6638BDF8);
+        graphics.fill(panelX, panelTop, panelX + 1, panelBottom, 0x4438BDF8);
+        graphics.fill(panelX + panelW - 1, panelTop, panelX + panelW, panelBottom, 0x4438BDF8);
+
+        // Subtle accent underline below the active tab
+        int tabW = 60;
+        int tabGap = 4;
+        int startTabX = centerX - (tabW * 5 + tabGap * 4) / 2;
+        int activeX = startTabX + activeTab * (tabW + tabGap);
+        graphics.fill(activeX + 2, 44, activeX + tabW - 2, 46, 0xFF38BDF8);
+
         super.render(graphics, mouseX, mouseY, partialTick);
-        graphics.drawCenteredString(this.font, this.title, this.width / 2, 8, 0xFFFFFF);
-        if (activeTab == 3) {
-            graphics.drawCenteredString(this.font,
-                    "UNRECOMMENDED: High CPU/GPU power! Beta Dynamic Light, Micro-Voxels & 3D entity rays.",
-                    this.width / 2, 48, 0xFFAA44);
-        } else if (activeTab == 4) {
-            graphics.drawCenteredString(this.font,
-                    "Tip: Use /debug ray lock in-game to lock a 2nd camera & walk around to view live rays!",
-                    this.width / 2, 48, 0x55FFFF);
+
+        // Header title
+        graphics.drawCenteredString(this.font, "\u00A7b\u00A7lLossless Shaders \u00A77v1.2", centerX, 12, 0xFFFFFF);
+
+        // Find hovered or focused widget description (works on both mouse hover & Android touch tap!)
+        String activeDesc = null;
+        for (Map.Entry<AbstractWidget, String> entry : descriptions.entrySet()) {
+            if (entry.getKey().isMouseOver(mouseX, mouseY)) {
+                activeDesc = entry.getValue();
+                break;
+            }
+        }
+        if (activeDesc == null) {
+            activeDesc = (lastTappedDesc != null) ? lastTappedDesc
+                    : "Hover or tap any setting to see what it does. All changes save automatically on Done.";
+        }
+
+        // Bottom info / description card right above the Done button
+        int boxY1 = this.height - 56;
+        int boxY2 = this.height - 28;
+        graphics.fill(panelX + 10, boxY1, panelX + panelW - 10, boxY2, 0xAA161B22);
+        graphics.fill(panelX + 10, boxY1, panelX + 12, boxY2, 0xFF38BDF8);
+
+        List<FormattedCharSequence> lines = this.font.split(Component.literal(activeDesc), panelW - 30);
+        int textY = boxY1 + 4;
+        for (int i = 0; i < Math.min(2, lines.size()); i++) {
+            graphics.drawString(this.font, lines.get(i), panelX + 17, textY + i * 10, 0xD8E6F2, false);
         }
     }
 }
