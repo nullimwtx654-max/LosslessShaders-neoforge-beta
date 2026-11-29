@@ -4,21 +4,21 @@ Beta builds of Lossless Shaders: standalone native 1/9th-resolution, 64-tree ray
 
 This repo holds the **beta** line. For the stable build use the main `LosslessShaders-neoforge` repo.
 
-Current beta version: **1.2.0** — fancy water, reflected lighting, 5-tab settings screen.
+Current beta version: **1.2.1** — accurate Steve-shaped player shadows and per-item held-item shadow shapes.
 
-## What's new in 1.2
+## What's new in 1.2.1
 
-- **Fancy Water** toggle: animated micro-ripple normals on still water
-- **Reflected Lighting** toggle: colored light bounced onto nearby surfaces
-- Polished 5-tab settings screen (Main / Fancy / Feel / Exp! / Debug) with hover tooltips and a live description card
-- Cached uniform locations (`uLoc`) instead of per-frame `glGetUniformLocation`
-- Removed the old targeted sub-box ray path
+- Player shadow uses exact Steve proportions (1.80 m standing / 1.50 m crouching) with flush-attached limbs and a crouch lean
+- Held items use per-item-type 3D collision shapes (`HeldItemShadowShapes`) instead of a generic box
+- Model-part budget raised to 80 parts
+- Fancy Water toggle removed; water reflections are now a single high-res (384×192) pass with optional reflected lighting
+- Settings screen and config comments reworded for 1.2.1
 
 ## Install
 
 1. Install **NeoForge 21.1.248** for Minecraft **1.21.1**.
 2. (Optional but recommended) Install **Sodium** for 1.21.1.
-3. Put the **Lossless Shaders 1.2** JAR in your `mods` folder.
+3. Put the **Lossless Shaders 1.2.1** JAR in your `mods` folder.
 4. Launch and tune in **Options → Lossless Shaders**.
 
 ## Build from source

@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Polished dark-glass 5-tab settings screen for Lossless Shaders v1.2:
+ * Polished dark-glass 5-tab settings screen for Lossless Shaders v1.2.1:
  * Main | Fancy | Feel | Exp! | Debug
  * Includes both native hover tooltips and a touch-friendly live description card at the bottom.
  */
@@ -33,7 +33,7 @@ public final class VoxelRayConfigScreen extends Screen {
     private String lastTappedDesc = null;
 
     public VoxelRayConfigScreen(Screen parent) {
-        super(Component.literal("Lossless Shaders v1.2"));
+        super(Component.literal("Lossless Shaders v1.2.1"));
         this.parent = parent;
     }
 
@@ -89,9 +89,9 @@ public final class VoxelRayConfigScreen extends Screen {
         String[] labels = {"Main", "Fancy", "Feel", "Exp!", "Debug"};
         String[] tabDescs = {
                 "Core raytracing resolution, fog, shadow strength, and performance presets.",
-                "Visual effects: water reflections, fancy water, colored glass light, bloom, and god rays.",
+                "Visual effects: high-res water reflections, reflected lighting, colored glass light, bloom, and god rays.",
                 "Art-style mood presets (Original, Realistic, Horror, Vibrant, Cinematic, Dreamy) and color tuning.",
-                "Experimental & Beta features: 4x4x4 micro-voxels, raytraced dynamic lights, and 3D entity shadows.",
+                "Experimental & Beta features: 4x4x4 micro-voxels, raytraced dynamic lights, and 3D player/entity/item shadows.",
                 "Developer visualization tools: 64-tree voxel overlay and /debug ray lock 2nd camera."
         };
         for (int i = 0; i < 5; i++) {
@@ -258,101 +258,93 @@ public final class VoxelRayConfigScreen extends Screen {
                             Component.literal("Water Reflect"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableWaterReflections.set(val);
-                                lastTappedDesc = "Faint high-res voxel-bounced sky and forest reflections on still water.";
+                                lastTappedDesc = "High-res (384x192) calm voxel-bounced sky and forest reflections on still water.";
                             }),
-                    "Casts bounced rays off still (non-moving) water into the 64-tree to reflect the sky and textured forests/blocks.");
-            addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableFancyWater.get())
-                    .create(rightX, y, colW, btnH,
-                            Component.literal("Fancy Water"),
-                            (btn, val) -> {
-                                VoxelRayConfig.CLIENT.enableFancyWater.set(val);
-                                lastTappedDesc = "Adds calm animated water shimmer, depth tinting, and sunlit water sparkle.";
-                            }),
-                    "Upgrades still water with gentle animated surface shimmer, shallow-to-deep color tinting, and sun glints.");
-            y += step;
-
+                    "Casts high-res bounced rays off still (non-moving) water into the 64-tree to reflect the sky and textured forests/blocks.");
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableReflectedLighting.get())
-                    .create(leftX, y, colW, btnH,
+                    .create(rightX, y, colW, btnH,
                             Component.literal("Refl Lighting"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableReflectedLighting.set(val);
                                 lastTappedDesc = "Computes sunlight/shadow lighting on non-sky blocks inside water reflections.";
                             }),
                     "Traces a secondary sun ray on every reflected block so sunlit vs. shadowed trees and cliffs look accurate in water.");
+            y += step;
+
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableColoredLight.get())
-                    .create(rightX, y, colW, btnH,
+                    .create(leftX, y, colW, btnH,
                             Component.literal("Colored Light"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableColoredLight.set(val);
                                 lastTappedDesc = "Stained glass, slime, and honey within 4 chunks tint and softly dim sunlight.";
                             }),
                     "Sunlight passing through stained glass, slime, or honey within 4 chunks tints to that block's color; clear glass is ignored.");
-            y += step;
-
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableBloom.get())
-                    .create(leftX, y, colW, btnH,
+                    .create(rightX, y, colW, btnH,
                             Component.literal("Sunlit Bloom"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableBloom.set(val);
                                 lastTappedDesc = "Soft golden bloom glow specifically on bright sunlit surfaces.";
                             }),
                     "Adds a warm 8-tap golden bloom halo to sunlit highlights while keeping shadowed areas crisp.");
+            y += step;
+
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableGodRays.get())
-                    .create(rightX, y, colW, btnH,
+                    .create(leftX, y, colW, btnH,
                             Component.literal("God Rays"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableGodRays.set(val);
                                 lastTappedDesc = "Volumetric sun shafts streaming past trees and overhangs.";
                             }),
                     "Screen-space volumetric sun shafts radiating from the sun when looking near it.");
-            y += step;
-
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableContactAo.get())
-                    .create(leftX, y, colW, btnH,
+                    .create(rightX, y, colW, btnH,
                             Component.literal("Contact AO"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableContactAo.set(val);
                                 lastTappedDesc = "Subtle ambient occlusion darkening in block corners and crevices.";
                             }),
                     "Adds lightweight depth-based corner darkening in tight block crevices (ignores thin grass/ferns).");
+            y += step;
+
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAtmoHaze.get())
-                    .create(rightX, y, colW, btnH,
+                    .create(leftX, y, colW, btnH,
                             Component.literal("Atmo Haze"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableAtmoHaze.set(val);
                                 lastTappedDesc = "Subtle far-horizon atmospheric color haze.";
                             }),
                     "Applies a gentle biome-tinted atmospheric haze to distant horizon terrain.");
-            y += step;
-
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWetSheen.get())
-                    .create(leftX, y, colW, btnH,
+                    .create(rightX, y, colW, btnH,
                             Component.literal("Rain Sheen"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableWetSheen.set(val);
                                 lastTappedDesc = "Glossy sky-reflection sheen on ground surfaces during rain.";
                             }),
                     "Adds a subtle wet sky-reflection sheen to upward-facing blocks while it is raining.");
+            y += step;
+
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubtleDof.get())
-                    .create(rightX, y, colW, btnH,
+                    .create(leftX, y, colW, btnH,
                             Component.literal("Far DOF"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableSubtleDof.set(val);
                                 lastTappedDesc = "Gentle cinematic softening of distant horizon pixels.";
                             }),
                     "Softly blurs very distant horizon pixels for a subtle depth-of-field look.");
-            y += step;
-
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableAcesTonemap.get())
-                    .create(leftX, y, colW, btnH,
+                    .create(rightX, y, colW, btnH,
                             Component.literal("ACES"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableAcesTonemap.set(val);
                                 lastTappedDesc = "Filmic ACES tone mapping prevents bright highlights from clipping.";
                             }),
                     "Applies filmic ACES tone mapping for rich highlight roll-off and balanced contrast.");
+            y += step;
+
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableVignette.get())
-                    .create(rightX, y, colW, btnH,
+                    .create(leftX, y, colW * 2 + gap, btnH,
                             Component.literal("Vignette"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableVignette.set(val);
@@ -474,7 +466,7 @@ public final class VoxelRayConfigScreen extends Screen {
             }, "Overall scene brightness multiplier (50% darker up to 180% brighter).");
 
         } else if (activeTab == 3) {
-            // EXPERIMENTAL / BETA TAB (cleaned up — Weird Blocks removed in favor of Micro-Voxels!)
+            // EXPERIMENTAL / BETA TAB (Weird Blocks removed in favor of Micro-Voxels!)
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableSubBlockVoxels.get())
                     .create(leftX, y, colW, btnH,
                             Component.literal("Micro-Voxels"),
@@ -519,17 +511,17 @@ public final class VoxelRayConfigScreen extends Screen {
                             Component.literal("Player 3D Rays"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enablePlayerTargetedRays.set(val);
-                                lastTappedDesc = "Traces articulated 3D limb and held-item shadows for your player.";
+                                lastTappedDesc = "Traces accurate 6-part Steve silhouette & per-item 3D shadows for your player.";
                             }),
-                    "Traces sun rays against your player's posed 3D limbs, head, and held mainhand/offhand items.");
+                    "Traces sun rays against your player's full 6-part posed Steve model (including crouch) and custom 3D held-item shapes.");
             addDescribed(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableEntityTargetedRays.get())
                     .create(rightX, y, colW, btnH,
                             Component.literal("Entity 3D Rays"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.enableEntityTargetedRays.set(val);
-                                lastTappedDesc = "Traces articulated 3D limb and held-item shadows for nearby mobs.";
+                                lastTappedDesc = "Traces articulated 3D limb and per-item shadows for nearby mobs.";
                             }),
-                    "Traces sun rays against posed 3D models and held items of nearby entities (higher GPU cost).");
+                    "Traces sun rays against posed 3D models and custom held-item shapes of nearby entities (higher GPU cost).");
             y += step;
 
             addDescribed(CycleButton.<Integer>builder(val -> Component.literal(switch (val) {
@@ -543,9 +535,9 @@ public final class VoxelRayConfigScreen extends Screen {
                             Component.literal("Entity Acc"),
                             (btn, val) -> {
                                 VoxelRayConfig.CLIENT.entityRayAccuracy.set(val);
-                                lastTappedDesc = "Controls how many articulated body parts are traced per entity.";
+                                lastTappedDesc = "Controls how many articulated body parts are traced per mob (player always uses all 6).";
                             }),
-                    "Number of oriented 3D body parts traced per entity (Low = head+torso, Med = +legs, High = +arms).");
+                    "Number of oriented 3D body parts traced per nearby mob (Low = head+torso, Med = +legs, High = +arms; player always uses 6).");
 
             addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + " chunks"))
                     .withValues(List.of(1, 2, 3, 4, 5, 6))
@@ -629,7 +621,7 @@ public final class VoxelRayConfigScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
 
         // Header title
-        graphics.drawCenteredString(this.font, "\u00A7b\u00A7lLossless Shaders \u00A77v1.2", centerX, 12, 0xFFFFFF);
+        graphics.drawCenteredString(this.font, "\u00A7b\u00A7lLossless Shaders \u00A77v1.2.1", centerX, 12, 0xFFFFFF);
 
         // Find hovered or focused widget description (works on both mouse hover & Android touch tap!)
         String activeDesc = null;

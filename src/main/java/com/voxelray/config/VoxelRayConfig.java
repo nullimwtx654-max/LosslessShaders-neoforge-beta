@@ -34,13 +34,11 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(false);
-                CLIENT.enableFancyWater.set(false);
                 CLIENT.enableReflectedLighting.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
                 CLIENT.enableEntityTargetedRays.set(false);
                 CLIENT.enableSubBlockVoxels.set(false);
-                CLIENT.enableDynamicLights.set(false);
             }
             case "less_potato", "lesspotato" -> {
                 CLIENT.downscaleFactor.set(3);
@@ -54,7 +52,6 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(false);
-                CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
@@ -73,7 +70,6 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(true);
-                CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
@@ -89,7 +85,6 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(true);
                 CLIENT.enableVignette.set(true);
                 CLIENT.enableWaterReflections.set(true);
-                CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
@@ -212,7 +207,7 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue perAreaSun;
         public final ModConfigSpec.BooleanValue softShadowEdgeBlur;
 
-        // Experimental / Beta features
+        // Experimental / Unrecommended targeted 3D-model & sub-voxel rays
         public final ModConfigSpec.BooleanValue enablePlayerTargetedRays;
         public final ModConfigSpec.BooleanValue enableEntityTargetedRays;
         public final ModConfigSpec.IntValue entityRayAccuracy;
@@ -224,7 +219,7 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue earlyRayStop;
         public final ModConfigSpec.BooleanValue debugVoxelView;
 
-        // Fancy shader & water effects
+        // Fancy shader effects
         public final ModConfigSpec.BooleanValue enableGodRays;
         public final ModConfigSpec.BooleanValue enableContactAo;
         public final ModConfigSpec.BooleanValue enableBloom;
@@ -236,10 +231,9 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue enableVignette;
         public final ModConfigSpec.BooleanValue enableColoredLight;
         public final ModConfigSpec.BooleanValue enableWaterReflections;
-        public final ModConfigSpec.BooleanValue enableFancyWater;
         public final ModConfigSpec.BooleanValue enableReflectedLighting;
 
-        // Feel & color tuning
+        // Dynamic atmosphere & color tuning
         public final ModConfigSpec.DoubleValue shadowStrength;
         public final ModConfigSpec.DoubleValue dynamicTintIntensity;
         public final ModConfigSpec.BooleanValue enableAcesTonemap;
@@ -255,97 +249,94 @@ public final class VoxelRayConfig {
         Client(ModConfigSpec.Builder builder) {
             builder.push("raytracing");
             enabled = builder
-                    .comment("Master switch for Lossless Shaders.")
+                    .comment("Enable VoxelRay 64-tree raytraced shadows and dynamic atmosphere.")
                     .define("enabled", true);
             voxelChunkRadius = builder
-                    .comment("Chunk radius around the player indexed into the 64-tree (default 6 = 13x13 chunks).")
+                    .comment("Chunk radius around the player to index into the 64-tree (default 6 = 13x13 chunks).")
                     .defineInRange("voxelChunkRadius", 6, 3, 10);
             downscaleFactor = builder
-                    .comment("Pixels per ray: 1 = 1x1 (native), 2 = 2x2 (1/4), 3 = 3x3 (1/9), 4 = 4x4 (1/16).")
+                    .comment("Pixels per ray: 1 = 1x1 (full), 2 = 2x2 (1/4), 3 = 3x3 (1/9), 4 = 4x4 (1/16).")
                     .defineInRange("downscaleFactor", 3, 1, 4);
             maxRaySteps = builder
-                    .comment("Maximum 64-tree DDA steps per sun ray.")
+                    .comment("Maximum 64-tree DDA steps per ray.")
                     .defineInRange("maxRaySteps", 48, 16, 96);
             perAreaSun = builder
-                    .comment("Anchor sun direction per 512x512 world area instead of parallel global rays.")
+                    .comment("If true, each world area computes where the sun sits in the sky for that area (never moves with the player).")
                     .define("perAreaSun", true);
             softShadowEdgeBlur = builder
-                    .comment("Softly blur only the boundary where shadow and sunlight meet.")
+                    .comment("Blur only the boundary where shadow and light meet (OFF by default).")
                     .define("softShadowEdgeBlur", false);
             builder.pop();
 
             builder.push("experimental_unrecommended");
             enablePlayerTargetedRays = builder
-                    .comment("[EXP] Cast 3D posed limb and held-item shadows for the player.")
+                    .comment("[EXPERIMENTAL / UNRECOMMENDED] Sun shoots targeted rays through the player's posed 3D model limbs/head at their exact angle to cast shadows.")
                     .define("enablePlayerTargetedRays", false);
             enableEntityTargetedRays = builder
-                    .comment("[EXP] Cast 3D posed limb and held-item shadows for nearby mobs.")
+                    .comment("[EXPERIMENTAL / UNRECOMMENDED] Sun shoots targeted rays through posed 3D models of nearby entities.")
                     .define("enableEntityTargetedRays", false);
             entityRayAccuracy = builder
-                    .comment("3D entity shadow detail: 0 = Low (2 parts), 1 = Med (4 parts), 2 = High (6 limbs).")
+                    .comment("Entity 3D model ray accuracy: 0 = Low (2 parts), 1 = Medium (4 parts), 2 = High (full 6-part articulated pose).")
                     .defineInRange("entityRayAccuracy", 1, 0, 2);
             entityRayChunkRadius = builder
-                    .comment("Chunk radius around the player to trace entity shadows (1-6 chunks).")
+                    .comment("Chunk radius around the player to trace entity 3D models (1-6 chunks).")
                     .defineInRange("entityRayChunkRadius", 2, 1, 6);
             includeModdedEntities = builder
-                    .comment("Include non-vanilla modded entities in 3D entity shadow tracing.")
+                    .comment("Include non-vanilla (modded) entities in targeted 3D-model shadow rays.")
                     .define("includeModdedEntities", false);
             enableSubBlockVoxels = builder
-                    .comment("[EXP] Subdivide nearby blocks into 4x4x4 micro-voxels for exact fence, stair, slab, and door shadows.")
+                    .comment("[VERY EXPERIMENTAL] Subdivides nearby blocks into 4x4x4 micro-voxels (64 sub-voxels per block) from their collision/shape boxes so fences, stairs, slabs, walls, and doors cast exact sub-block shadows.")
                     .define("enableSubBlockVoxels", false);
             enableDynamicLights = builder
-                    .comment("[BETA] Raytraced stackable colored dynamic lights for torches, lanterns, lava, and held light items.")
+                    .comment("[BETA / EXPERIMENTAL / UNOPTIMIZED] Raytraced stackable colored dynamic lights for light-emitting blocks and held/glowing entities within the configured chunk area.")
                     .define("enableDynamicLights", false);
             dynamicLightChunkRadius = builder
-                    .comment("Chunk area (N x N chunks) scanned for Beta Dynamic Lights (default 4 = 4x4 chunks).")
+                    .comment("Chunk grid size (N x N chunks around player) scanned for beta Dynamic Lights (default 4 = 4x4 chunks).")
                     .defineInRange("dynamicLightChunkRadius", 4, 2, 8);
             earlyRayStop = builder
-                    .comment("[BETA] Stop rays immediately on the first solid voxel hit for maximum speed.")
+                    .comment("[BETA] Stop rays immediately on first solid hit for maximum performance (ON by default).")
                     .define("earlyRayStop", true);
             debugVoxelView = builder
-                    .comment("[DEBUG] Overlay the 64-tree voxelization and 4x4x4 micro-voxel grid in world space.")
+                    .comment("[DEBUG] Visualize the 64-tree voxelization and 4x4x4 micro-voxel grid directly in world space.")
                     .define("debugVoxelView", false);
             builder.pop();
 
             builder.push("fancy_effects");
             enableGodRays = builder
-                    .comment("Volumetric screen-space sun shafts streaming past trees and overhangs.")
+                    .comment("Volumetric screen-space sun shafts / god rays streaming through trees and overhangs.")
                     .define("enableGodRays", true);
             enableContactAo = builder
-                    .comment("Subtle ambient occlusion darkening in block corners and crevices.")
+                    .comment("Lightweight depth-based ambient occlusion in corners and crevices.")
                     .define("enableContactAo", true);
             enableBloom = builder
-                    .comment("Soft warm golden bloom on sunlit highlights.")
+                    .comment("Subtle warm bloom glow on bright sunlit highlights.")
                     .define("enableBloom", true);
             enableDistanceFog = builder
-                    .comment("Native sky-matched distance fog to hide far shadow aliasing (ON by default at 7 chunks).")
+                    .comment("Native Minecraft distance fog to hide far shadow flickering (ON by default at 7 chunks).")
                     .define("enableDistanceFog", true);
             fogDistanceChunks = builder
-                    .comment("Distance in chunks where distance fog reaches full blend (default 7 chunks).")
+                    .comment("Distance in chunks where native distance fog reaches full blend (default 7 chunks).")
                     .defineInRange("fogDistanceChunks", 7, 3, 16);
             enableAtmoHaze = builder
-                    .comment("Subtle far-horizon atmospheric tinting.")
+                    .comment("Dynamic biome/weather/time atmospheric distance haze.")
                     .define("enableAtmoHaze", true);
             enableWetSheen = builder
-                    .comment("Sky-reflection sheen on upward-facing ground surfaces during rain.")
+                    .comment("Glossy sky-reflection sheen on ground surfaces during rain.")
                     .define("enableWetSheen", true);
             enableSubtleDof = builder
-                    .comment("Gentle cinematic softening of distant horizon geometry.")
+                    .comment("Gentle cinematic softening of distant horizon pixels.")
                     .define("enableSubtleDof", false);
             enableVignette = builder
                     .comment("Subtle cinematic screen-edge vignette.")
                     .define("enableVignette", false);
             enableColoredLight = builder
-                    .comment("Tint and softly dim sunlight passing through stained glass, slime, and honey within 4 chunks.")
+                    .comment("Tint and slightly dim sunlight passing through colored transparent blocks (stained glass/panes, slime, honey) within 4 chunks; normal glass is ignored.")
                     .define("enableColoredLight", false);
             enableWaterReflections = builder
-                    .comment("Faint high-res voxel-bounced sky and textured forest reflections on still (non-moving) water.")
+                    .comment("High-res calm voxel-bounced sky and textured forest/block reflections on still (non-moving) water.")
                     .define("enableWaterReflections", true);
-            enableFancyWater = builder
-                    .comment("Enhanced still-water look with calm shimmer ripples, depth tinting, and sun sparkle.")
-                    .define("enableFancyWater", true);
             enableReflectedLighting = builder
-                    .comment("Trace secondary sunlight shadows onto non-sky blocks inside water reflections.")
+                    .comment("Compute sunlight/shadow lighting on non-sky blocks inside water reflections.")
                     .define("enableReflectedLighting", true);
             builder.pop();
 
@@ -354,26 +345,26 @@ public final class VoxelRayConfig {
                     .comment("Non-stackable shadow darkening strength (default 0.44 = 44%).")
                     .defineInRange("shadowStrength", 0.44, 0.0, 0.85);
             dynamicTintIntensity = builder
-                    .comment("Intensity of dynamic biome, weather, and time-of-day atmospheric tinting.")
+                    .comment("Intensity of dynamic biome + weather + time-of-day atmospheric tinting (0.0 to 1.5).")
                     .defineInRange("dynamicTintIntensity", 1.0, 0.0, 1.5);
             enableAcesTonemap = builder
                     .comment("Apply ACES filmic tone mapping.")
                     .define("enableAcesTonemap", true);
             ambientBrightness = builder
-                    .comment("Overall ambient brightness multiplier (50% to 180%).")
+                    .comment("Overall ambient brightness multiplier (0.50 = 50% darker, 1.00 = default, 1.80 = 180% brighter).")
                     .defineInRange("ambientBrightness", 1.00, 0.50, 1.80);
             exposure = builder.defineInRange("exposure", 1.05, 0.5, 2.0);
             contrast = builder.defineInRange("contrast", 1.04, 0.7, 1.5);
             saturation = builder.defineInRange("saturation", 1.08, 0.5, 1.6);
             vibrance = builder.defineInRange("vibrance", 0.16, 0.0, 0.8);
             feelPreset = builder
-                    .comment("Visual Feel mood preset: original, realistic, horror, vibrant, cinematic, dreamy.")
+                    .comment("Visual Feel / Art-Style mood preset: original, realistic, horror, vibrant, cinematic, dreamy.")
                     .define("feelPreset", "original");
             sunlitBrightness = builder
-                    .comment("Brightness boost on sunlit surfaces (80% to 140%).")
+                    .comment("Brightness boost on sunlit areas (0.80 to 1.40, default 1.08).")
                     .defineInRange("sunlitBrightness", 1.08, 0.80, 1.40);
             colorWarmth = builder
-                    .comment("Color temperature shift (-40% cool to +40% warm).")
+                    .comment("Color temperature shift (-0.40 cool/blue to +0.40 warm/golden).")
                     .defineInRange("colorWarmth", 0.00, -0.40, 0.40);
             builder.pop();
         }
