@@ -29,12 +29,12 @@ import java.nio.ByteOrder;
  * Zero-cost fast path: if no still water exists in range, hasStillWater == false so the GPU skips reflections.
  */
 public final class WaterReflectionGridBuilder {
-    public static final int SIZE_X = 64;
+    public static final int SIZE_X = 96;
     public static final int SIZE_Y = 32;
-    public static final int SIZE_Z = 64;
+    public static final int SIZE_Z = 96;
     public static final int TEX_WIDTH = 2048;
-    private static final int TOTAL_BLOCKS = SIZE_X * SIZE_Y * SIZE_Z; // 131072
-    private static final int TEX_HEIGHT = (TOTAL_BLOCKS + TEX_WIDTH - 1) / TEX_WIDTH; // 64 rows
+    private static final int TOTAL_BLOCKS = SIZE_X * SIZE_Y * SIZE_Z; // 294912
+    private static final int TEX_HEIGHT = (TOTAL_BLOCKS + TEX_WIDTH - 1) / TEX_WIDTH; // 144 rows
 
     private final int[] packedGrid = new int[TOTAL_BLOCKS];
     private int minX = Integer.MIN_VALUE;
@@ -56,11 +56,11 @@ public final class WaterReflectionGridBuilder {
         int targetMinY = playerBlockY - (SIZE_Y / 2) + 4;
         int targetMinZ = playerBlockZ - (SIZE_Z / 2);
 
-        boolean moved = Math.abs(targetMinX - minX) >= 4
+        boolean moved = Math.abs(targetMinX - minX) >= 6
                 || Math.abs(targetMinY - minY) >= 3
-                || Math.abs(targetMinZ - minZ) >= 4;
+                || Math.abs(targetMinZ - minZ) >= 6;
 
-        if (!moved && !dirty && (++tickCounter % 6 != 0)) {
+        if (!moved && !dirty && (++tickCounter % 8 != 0)) {
             return;
         }
 

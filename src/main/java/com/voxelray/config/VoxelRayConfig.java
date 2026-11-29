@@ -34,6 +34,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(false);
+                CLIENT.enableFancyWater.set(false);
                 CLIENT.enableReflectedLighting.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
@@ -52,6 +53,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(false);
+                CLIENT.enableFancyWater.set(false);
                 CLIENT.enableReflectedLighting.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
@@ -70,6 +72,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
                 CLIENT.enableWaterReflections.set(true);
+                CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
@@ -85,6 +88,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableSubtleDof.set(true);
                 CLIENT.enableVignette.set(true);
                 CLIENT.enableWaterReflections.set(true);
+                CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
@@ -231,6 +235,7 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue enableVignette;
         public final ModConfigSpec.BooleanValue enableColoredLight;
         public final ModConfigSpec.BooleanValue enableWaterReflections;
+        public final ModConfigSpec.BooleanValue enableFancyWater;
         public final ModConfigSpec.BooleanValue enableReflectedLighting;
 
         // Dynamic atmosphere & color tuning
@@ -335,6 +340,9 @@ public final class VoxelRayConfig {
             enableWaterReflections = builder
                     .comment("High-res calm voxel-bounced sky and textured forest/block reflections on still (non-moving) water.")
                     .define("enableWaterReflections", true);
+            enableFancyWater = builder
+                    .comment("Adds smooth, non-flickery animated water ripples, sunlit glints, and richer water tinting on still water.")
+                    .define("enableFancyWater", true);
             enableReflectedLighting = builder
                     .comment("Compute sunlight/shadow lighting on non-sky blocks inside water reflections.")
                     .define("enableReflectedLighting", true);

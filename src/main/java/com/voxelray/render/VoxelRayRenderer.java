@@ -771,6 +771,10 @@ public final class VoxelRayRenderer {
             GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_SectionHeight"), VoxelTreeBuilder.SECTION_HEIGHT);
             GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_EnableReflectedLighting"),
                     VoxelRayConfig.CLIENT.enableReflectedLighting.get() ? 1 : 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_EnableFancyWater"),
+                    VoxelRayConfig.CLIENT.enableFancyWater.get() ? 1 : 0);
+            GL20.glUniform1f(GL20.glGetUniformLocation(wrProg, "u_TimeSec"),
+                    (float) ((System.nanoTime() % 3600_000_000_000L) * 1e-9));
             GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_DynamicLitTint"), curLitR, curLitG, curLitB);
             GL20.glUniform3f(GL20.glGetUniformLocation(wrProg, "u_DynamicShadowTint"), curShdR, curShdG, curShdB);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);

@@ -831,6 +831,8 @@ public final class VoxelRayShaderProgram {
             uniform int u_GridDiameter;
             uniform int u_SectionHeight;
             uniform int u_EnableReflectedLighting;
+            uniform int u_EnableFancyWater;
+            uniform float u_TimeSec;
             uniform vec3 u_DynamicLitTint;
             uniform vec3 u_DynamicShadowTint;
 
@@ -893,10 +895,10 @@ public final class VoxelRayShaderProgram {
 
             vec4 fetchWaterGrid(ivec3 worldBlock) {
                 ivec3 rel = worldBlock - u_WaterMin;
-                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
+                if (rel.x < 0 || rel.x >= 96 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 96) {
                     return vec4(0.0);
                 }
-                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
+                int idx = (rel.y * 96 + rel.z) * 96 + rel.x;
                 return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
             }
 
@@ -929,37 +931,94 @@ public final class VoxelRayShaderProgram {
                 vec3 viewDir = worldRel.xyz / max(camDist, 1e-4);
                 vec3 worldPos = worldRel.xyz + u_CameraPos;
 
-                // Only reflect on STILL (non-moving) water source blocks (never flowing water, never land!)
-                ivec3 blkA = ivec3(floor(worldPos + viewDir * 0.06));
-                ivec3 blkB = ivec3(floor(worldPos - viewDir * 0.06));
+                if (viewDir.y >= -0.008) {
+                    outRefl = vec4(0.0);
+                    return;
+                }
+
+                // Locate still water at the surface OR above a submerged seabed (up to 8 blocks deep)
+                ivec3 blkA = ivec3(floor(worldPos + viewDir * 0.05));
+                ivec3 blkB = ivec3(floor(worldPos - viewDir * 0.05));
                 ivec3 waterBlk = blkA;
                 bool onStillWater = isStillWaterCell(blkA);
                 if (!onStillWater && isStillWaterCell(blkB)) {
                     onStillWater = true;
                     waterBlk = blkB;
                 }
-                // In Fancy graphics where water doesn't write depth, check 1-3 blocks above shallow seabed
                 if (!onStillWater) {
-                    ivec3 up1 = ivec3(floor(worldPos)) + ivec3(0, 1, 0);
-                    if (isStillWaterCell(up1)) {
-                        onStillWater = true;
-                        waterBlk = up1;
+                    ivec3 baseBlk = ivec3(floor(worldPos));
+                    for (int dy = 1; dy <= 8; dy++) {
+                        ivec3 cand = baseBlk + ivec3(0, dy, 0);
+                        if (isStillWaterCell(cand)) {
+                            onStillWater = true;
+                            waterBlk = cand;
+                            break;
+                        }
                     }
                 }
-                if (!onStillWater || viewDir.y >= -0.01) {
+                if (!onStillWater) {
                     outRefl = vec4(0.0);
                     return;
                 }
 
-                // Bounce camera ray off flat still water plane (normal = +Y)
-                vec3 reflDir = normalize(vec3(viewDir.x, -viewDir.y, viewDir.z));
-                vec3 rPos = vec3(worldPos.x, float(waterBlk.y) + 1.02, worldPos.z);
+                // Climb to the true top water surface block (fixes deep lakes breaking into horizontal strips!)
+                for (int up = 0; up < 8; up++) {
+                    if (isStillWaterCell(waterBlk + ivec3(0, 1, 0))) {
+                        waterBlk.y += 1;
+                    } else {
+                        break;
+                    }
+                }
 
-                // Reflected sky gradient + soft sun shimmer
+                // Intersect camera ray directly with the flat water plane y = waterBlk.y + 0.88
+                float surfY = float(waterBlk.y) + 0.88;
+                vec3 surfPos = worldPos;
+                float surfDist = camDist;
+                if (u_CameraPos.y > surfY + 0.02) {
+                    float tPlane = (surfY - u_CameraPos.y) / viewDir.y;
+                    if (tPlane > 0.05 && tPlane <= camDist + 1.5) {
+                        vec3 planeHit = u_CameraPos + viewDir * tPlane;
+                        ivec3 planeBlk = ivec3(floor(planeHit.x), waterBlk.y, floor(planeHit.z));
+                        if (isStillWaterCell(planeBlk)) {
+                            surfPos = planeHit;
+                            surfDist = tPlane;
+                        }
+                    }
+                }
+
+                // Smooth fade near the 96x96 water grid edge (+-48 blocks) so reflections never cut into a hard strip
+                vec2 gridCenter = vec2(u_WaterMin.xz) + vec2(48.0);
+                vec2 edgeDist = vec2(47.0) - abs(surfPos.xz - gridCenter);
+                float gridFade = clamp(min(edgeDist.x, edgeDist.y) / 9.0, 0.0, 1.0);
+                if (gridFade <= 0.005) {
+                    outRefl = vec4(0.0);
+                    return;
+                }
+
+                // Bounce camera ray off still water plane (smooth distance-damped wave normal when Fancy Water is ON)
+                vec3 wNormal = vec3(0.0, 1.0, 0.0);
+                if (u_EnableFancyWater == 1) {
+                    float nearFade = smoothstep(38.0, 4.0, surfDist);
+                    float w1 = sin(surfPos.x * 0.75 + u_TimeSec * 1.15) * cos(surfPos.z * 0.65 - u_TimeSec * 0.90);
+                    float w2 = sin((surfPos.x - surfPos.z) * 0.45 + u_TimeSec * 0.70);
+                    wNormal = normalize(vec3((w1 * 0.014 + w2 * 0.008) * nearFade, 1.0, (w1 * 0.012 - w2 * 0.008) * nearFade));
+                }
+                vec3 reflDir = normalize(reflect(viewDir, wNormal));
+                if (reflDir.y < 0.02) {
+                    reflDir = normalize(vec3(reflDir.x, 0.02, reflDir.z));
+                }
+                vec3 rPos = vec3(surfPos.x, float(waterBlk.y) + 1.02, surfPos.z);
+
+                // Reflected sky gradient + soft sun shimmer (plus crisp water glint when Fancy Water is ON)
                 float skyT = pow(clamp(reflDir.y, 0.0, 1.0), 0.55);
                 vec3 reflCol = mix(u_SkyFogColor, u_SkyZenithColor, skyT);
-                float sunSpec = pow(max(dot(reflDir, normalize(u_SunDir)), 0.0), 28.0) * u_DayFactor;
+                float sunDot = max(dot(reflDir, normalize(u_SunDir)), 0.0);
+                float sunSpec = pow(sunDot, 28.0) * u_DayFactor;
                 reflCol += vec3(1.0, 0.94, 0.78) * (sunSpec * 0.45);
+                if (u_EnableFancyWater == 1) {
+                    float glint = pow(sunDot, 96.0) * u_DayFactor * smoothstep(42.0, 5.0, surfDist);
+                    reflCol += vec3(1.0, 0.97, 0.88) * (glint * 0.65);
+                }
 
                 // March bounced ray through 64-tree voxelized chunks to reflect forests, hills & structures
                 ivec3 gridMaxBlock = u_GridMinBlock + ivec3(u_GridDiameter * 16, u_SectionHeight * 16, u_GridDiameter * 16);
@@ -1041,8 +1100,14 @@ public final class VoxelRayShaderProgram {
                     }
                 }
 
-                // v1.2.1: 30% less transparent Fresnel reflection (16% looking straight down -> 38% grazing angle)
-                float fresnel = mix(0.16, 0.38, pow(1.0 - clamp(-viewDir.y, 0.0, 1.0), 2.4));
+                // v1.2.2: 30% less transparent Fresnel reflection with smooth edge fade (zero hard strips!)
+                float ndotv = clamp(-viewDir.y, 0.0, 1.0);
+                if (u_EnableFancyWater == 1) {
+                    // Subtle rich teal depth tint when looking steeply down into water, fading to pure sky/forest reflection at grazing angles
+                    vec3 waterTint = mix(vec3(0.06, 0.24, 0.34), vec3(0.10, 0.34, 0.44), u_DayFactor);
+                    reflCol = mix(reflCol, mix(reflCol, waterTint, 0.24), ndotv * 0.65);
+                }
+                float fresnel = mix(0.16, 0.38, pow(1.0 - ndotv, 2.4)) * gridFade;
                 outRefl = vec4(clamp(reflCol, 0.0, 1.0), fresnel);
             }
             """;
