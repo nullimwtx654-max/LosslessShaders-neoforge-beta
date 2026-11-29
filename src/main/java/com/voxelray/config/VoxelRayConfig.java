@@ -33,6 +33,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableWetSheen.set(false);
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
+                CLIENT.enableWaterReflections.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
                 CLIENT.enableEntityTargetedRays.set(false);
@@ -50,6 +51,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableWetSheen.set(true);
                 CLIENT.enableSubtleDof.set(false);
                 CLIENT.enableVignette.set(false);
+                CLIENT.enableWaterReflections.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
                 CLIENT.enableEntityTargetedRays.set(false);
@@ -80,6 +82,7 @@ public final class VoxelRayConfig {
                 CLIENT.enableWetSheen.set(true);
                 CLIENT.enableSubtleDof.set(true);
                 CLIENT.enableVignette.set(true);
+                CLIENT.enableWaterReflections.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
             default -> {
@@ -225,6 +228,7 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue enableSubtleDof;
         public final ModConfigSpec.BooleanValue enableVignette;
         public final ModConfigSpec.BooleanValue enableColoredLight;
+        public final ModConfigSpec.BooleanValue enableWaterReflections;
 
         // Dynamic atmosphere & color tuning
         public final ModConfigSpec.DoubleValue shadowStrength;
@@ -328,6 +332,9 @@ public final class VoxelRayConfig {
             enableColoredLight = builder
                     .comment("Tint and slightly dim sunlight passing through colored transparent blocks (stained glass/panes, slime, honey) within 4 chunks; normal glass is ignored.")
                     .define("enableColoredLight", false);
+            enableWaterReflections = builder
+                    .comment("Very faint voxel-bounced sky and textured forest/block reflections on still (non-moving) water.")
+                    .define("enableWaterReflections", true);
             builder.pop();
 
             builder.push("color_tuning");

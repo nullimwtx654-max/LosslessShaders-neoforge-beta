@@ -227,9 +227,13 @@ public final class VoxelRayConfigScreen extends Screen {
             y += step;
 
             addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableColoredLight.get())
-                    .create(leftX, y, colW * 2 + gap, btnH,
-                            Component.literal("Colored Light (Stained Glass 4ch)"),
+                    .create(leftX, y, colW, btnH,
+                            Component.literal("Colored Light"),
                             (btn, val) -> VoxelRayConfig.CLIENT.enableColoredLight.set(val)));
+            addRenderableWidget(CycleButton.onOffBuilder(VoxelRayConfig.CLIENT.enableWaterReflections.get())
+                    .create(rightX, y, colW, btnH,
+                            Component.literal("Water Reflect"),
+                            (btn, val) -> VoxelRayConfig.CLIENT.enableWaterReflections.set(val)));
         } else if (activeTab == 2) {
             // FEEL / ART-STYLE TAB
             String curFeel = VoxelRayConfig.CLIENT.feelPreset.get();

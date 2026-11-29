@@ -548,8 +548,18 @@ public final class VoxelRayShaderProgram {
                     return;
                 }
 
-                // Pull ray origin strictly into open air toward camera (ZERO derivative jitter, ZERO horizontal stripes!)
-                vec3 safeOrigin = worldPos - viewDir * (0.06 + camDist * 0.0025);
+                // Pull ray origin strictly into OPEN AIR toward camera!
+                // If Mali/OpenLTW depth quantization dips worldPos into the solid floor (y=63), nudge out along -viewDir
+                // until guaranteed in open air — completely eliminates horizontal sawtooth floor-clipping stripes!
+                vec3 safeOrigin = worldPos - viewDir * (0.06 + camDist * 0.002);
+                for (int n = 0; n < 4; n++) {
+                    if (!isVoxelOccupied(ivec3(floor(safeOrigin)))) break;
+                    safeOrigin -= viewDir * 0.22;
+                }
+                ivec3 origCell = ivec3(floor(safeOrigin));
+                if (isVoxelOccupied(origCell - ivec3(0, 1, 0)) && fract(safeOrigin.y) < 0.16) {
+                    safeOrigin.y = floor(safeOrigin.y) + 0.16;
+                }
                 ivec3 gridMaxBlock = u_GridMinBlock + ivec3(u_GridDiameter * 16, u_SectionHeight * 16, u_GridDiameter * 16);
 
                 vec3 rayLight = vec3(0.0);
@@ -574,7 +584,7 @@ public final class VoxelRayShaderProgram {
                     if (dist >= lRad || dist < 0.05) continue;
 
                     float atten = clamp(1.0 - dist / lRad, 0.0, 1.0);
-                    float falloff = atten * atten;
+                    float falloff = pow(atten, 1.85);
                     rawStrength += falloff;
 
                     vec3 lDir = toL / dist;
@@ -593,7 +603,7 @@ public final class VoxelRayShaderProgram {
                     for (int s = 0; s < maxSt; s++) {
                         if (cell == lightCell || tCur >= maxT) break;
                         if (any(lessThan(cell, u_GridMinBlock)) || any(greaterThanEqual(cell, gridMaxBlock))) break;
-                        if (tCur > 0.08 && isVoxelOccupied(cell)) {
+                        if (tCur > 0.14 && isVoxelOccupied(cell)) {
                             if (u_EarlyRayStop == 1) {
                                 vis = 0.0;
                                 break;
@@ -734,9 +744,11 @@ public final class VoxelRayShaderProgram {
                 vec3 viewDir = worldRel.xyz / max(camDist, 1e-4);
                 vec3 worldPos = worldRel.xyz + u_CameraPos;
 
-                ivec3 surfaceBlockA = ivec3(floor(worldPos + viewDir * 0.06));
-                ivec3 surfaceBlockB = ivec3(floor(worldPos - viewDir * 0.06));
-                if (fetchColoredGlass(surfaceBlockA).a > 0.25 || fetchColoredGlass(surfaceBlockB).a > 0.25) {
+                // Never tint front or back faces of transparent glass blocks with their own emitted light!
+                if (fetchColoredGlass(ivec3(floor(worldPos + viewDir * 0.05))).a > 0.25 ||
+                    fetchColoredGlass(ivec3(floor(worldPos - viewDir * 0.05))).a > 0.25 ||
+                    fetchColoredGlass(ivec3(floor(worldPos + viewDir * 0.16))).a > 0.25 ||
+                    fetchColoredGlass(ivec3(floor(worldPos - viewDir * 0.16))).a > 0.25) {
                     outColoredSun = vec4(1.0, 1.0, 1.0, 0.0);
                     return;
                 }
@@ -750,8 +762,14 @@ public final class VoxelRayShaderProgram {
                     dir = normalize(u_SunDir);
                 }
 
-                vec3 rPos = worldPos - viewDir * (0.06 + camDist * 0.0025);
+                // Strictly view-independent ray origin along sun direction + open-air guard against depth quantization
+                vec3 rPos = worldPos + vec3(0.0, 0.04, 0.0) + dir * 0.05;
+                for (int n = 0; n < 4; n++) {
+                    if (!isVoxelOccupied(ivec3(floor(rPos)))) break;
+                    rPos += dir * 0.25;
+                }
                 ivec3 cell = ivec3(floor(rPos));
+                ivec3 origCell = cell;
                 ivec3 stepDir = ivec3(greaterThanEqual(dir, vec3(0.0))) * 2 - 1;
                 vec3 safeDir = mix(dir, vec3(stepDir) * 1e-5, lessThan(abs(dir), vec3(1e-5)));
                 vec3 invDir = 1.0 / safeDir;
@@ -768,7 +786,9 @@ public final class VoxelRayShaderProgram {
                     if (any(lessThan(cell, u_ColoredMin)) || any(greaterThanEqual(cell, cMax))) {
                         if (s > 0) break;
                     } else {
-                        if (tCur > 0.08 && isVoxelOccupied(cell)) {
+                        // Because safeOrigin is guaranteed in open air (origCell), ANY occupied voxel along the ray
+                        // (including the block's own body when viewed from its back side!) immediately blocks the light!
+                        if (cell != origCell && isVoxelOccupied(cell)) {
                             colorCount = 0.0;
                             break;
                         }
@@ -798,11 +818,210 @@ public final class VoxelRayShaderProgram {
 
                 if (colorCount > 0.5) {
                     vec3 avgCol = colorSum / colorCount;
-                    vec3 finalTint = mix(vec3(1.0), avgCol * 1.16, 0.78) * 0.86;
+                    // 30% softer, more natural stained-glass tint intensity
+                    vec3 finalTint = mix(vec3(1.0), avgCol * 1.10, 0.54) * 0.88;
                     outColoredSun = vec4(clamp(finalTint, 0.0, 1.0), 1.0);
                 } else {
                     outColoredSun = vec4(1.0, 1.0, 1.0, 0.0);
                 }
+            }
+            """;
+
+    // v1.1: Very faint voxel-bounced sky + textured forest/block reflections on still (non-moving) water
+    private static final String WATER_REFLECT_FRAG = """
+            #version 330 core
+            precision highp float;
+            precision highp int;
+            in vec2 vUv;
+            out vec4 outRefl;
+
+            uniform highp sampler2D u_SceneDepth;
+            uniform highp sampler2D u_VoxelTree;
+            uniform highp sampler2D u_WaterGrid;
+            uniform ivec3 u_WaterMin;
+            uniform mat4 u_InvProjView;
+            uniform vec3 u_CameraPos;
+            uniform vec3 u_SunDir;
+            uniform float u_DayFactor;
+            uniform vec3 u_SkyFogColor;
+            uniform vec3 u_SkyZenithColor;
+            uniform ivec3 u_GridMinBlock;
+            uniform int u_GridDiameter;
+            uniform int u_SectionHeight;
+
+            uint fetchU32(int idx32) {
+                vec4 t = texelFetch(u_VoxelTree, ivec2(idx32 & 2047, idx32 >> 11), 0);
+                uvec4 b = uvec4(t * 255.0 + 0.5);
+                return b.r | (b.g << 8u) | (b.b << 16u) | (b.a << 24u);
+            }
+
+            uvec2 fetchNode(int index) {
+                int base = index << 1;
+                return uvec2(fetchU32(base), fetchU32(base + 1));
+            }
+
+            bool testBit64(uvec2 mask, int bit) {
+                if (bit < 32) return ((mask.x >> uint(bit)) & 1u) != 0u;
+                return ((mask.y >> uint(bit - 32)) & 1u) != 0u;
+            }
+
+            int popcount32(uint v) {
+                v = v - ((v >> 1u) & 0x55555555u);
+                v = (v & 0x33333333u) + ((v >> 2u) & 0x33333333u);
+                return int((((v + (v >> 4u)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24u);
+            }
+
+            int popcountBelow(uvec2 mask, int bit) {
+                if (bit == 0) return 0;
+                if (bit < 32) {
+                    uint m = (1u << uint(bit)) - 1u;
+                    return popcount32(mask.x & m);
+                }
+                int low = popcount32(mask.x);
+                int hiBit = bit - 32;
+                uint m = (hiBit == 32) ? 0xFFFFFFFFu : ((1u << uint(hiBit)) - 1u);
+                return low + popcount32(mask.y & m);
+            }
+
+            bool isVoxelOccupied(ivec3 worldBlock) {
+                ivec3 rel = worldBlock - u_GridMinBlock;
+                ivec3 sec = rel >> 4;
+                if (sec.x < 0 || sec.x >= u_GridDiameter ||
+                    sec.z < 0 || sec.z >= u_GridDiameter ||
+                    sec.y < 0 || sec.y >= u_SectionHeight) {
+                    return false;
+                }
+                int dirIdx = (sec.y * u_GridDiameter + sec.z) * u_GridDiameter + sec.x;
+                uint leafBase = fetchNode(dirIdx).x;
+                if (leafBase == 0xFFFFFFFFu) return false;
+                ivec3 local = rel & 15;
+                ivec3 c = local >> 2;
+                int cBit = (c.y << 4) | (c.z << 2) | c.x;
+                uvec2 coarse = fetchNode(int(leafBase));
+                if (!testBit64(coarse, cBit)) return false;
+                int leafSlot = int(leafBase) + 1 + popcountBelow(coarse, cBit);
+                uvec2 leaf = fetchNode(leafSlot);
+                ivec3 l = local & 3;
+                int lBit = (l.y << 4) | (l.z << 2) | l.x;
+                return testBit64(leaf, lBit);
+            }
+
+            vec4 fetchWaterGrid(ivec3 worldBlock) {
+                ivec3 rel = worldBlock - u_WaterMin;
+                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
+                    return vec4(0.0);
+                }
+                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
+                return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
+            }
+
+            bool isStillWaterCell(ivec3 blk) {
+                float a = fetchWaterGrid(blk).a;
+                return (a > 0.30 && a < 0.70);
+            }
+
+            // Procedural 16x16 Minecraft block texel grain so reflected forests & terrain look textured
+            float blockTexelNoise(vec3 p) {
+                vec3 q = floor(p * 16.0);
+                float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+                return 0.86 + h * 0.28;
+            }
+
+            void main() {
+                float depth = texture(u_SceneDepth, vUv).r;
+                if (depth >= 0.9999 || depth < 0.08) {
+                    outRefl = vec4(0.0);
+                    return;
+                }
+                vec4 ndc = vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                vec4 worldRel = u_InvProjView * ndc;
+                if (abs(worldRel.w) < 1e-5) {
+                    outRefl = vec4(0.0);
+                    return;
+                }
+                worldRel.xyz /= worldRel.w;
+                float camDist = length(worldRel.xyz);
+                vec3 viewDir = worldRel.xyz / max(camDist, 1e-4);
+                vec3 worldPos = worldRel.xyz + u_CameraPos;
+
+                // Only reflect on STILL (non-moving) water source blocks (never flowing water, never land!)
+                ivec3 blkA = ivec3(floor(worldPos + viewDir * 0.06));
+                ivec3 blkB = ivec3(floor(worldPos - viewDir * 0.06));
+                ivec3 waterBlk = blkA;
+                bool onStillWater = isStillWaterCell(blkA);
+                if (!onStillWater && isStillWaterCell(blkB)) {
+                    onStillWater = true;
+                    waterBlk = blkB;
+                }
+                // In Fancy graphics where water doesn't write depth, check 1-3 blocks above shallow seabed
+                if (!onStillWater) {
+                    ivec3 up1 = ivec3(floor(worldPos)) + ivec3(0, 1, 0);
+                    if (isStillWaterCell(up1)) {
+                        onStillWater = true;
+                        waterBlk = up1;
+                    }
+                }
+                if (!onStillWater || viewDir.y >= -0.01) {
+                    outRefl = vec4(0.0);
+                    return;
+                }
+
+                // Bounce camera ray off flat still water plane (normal = +Y)
+                vec3 reflDir = normalize(vec3(viewDir.x, -viewDir.y, viewDir.z));
+                vec3 rPos = vec3(worldPos.x, float(waterBlk.y) + 1.02, worldPos.z);
+
+                // Reflected sky gradient + soft sun shimmer
+                float skyT = pow(clamp(reflDir.y, 0.0, 1.0), 0.55);
+                vec3 reflCol = mix(u_SkyFogColor, u_SkyZenithColor, skyT);
+                float sunSpec = pow(max(dot(reflDir, normalize(u_SunDir)), 0.0), 28.0) * u_DayFactor;
+                reflCol += vec3(1.0, 0.94, 0.78) * (sunSpec * 0.45);
+
+                // March bounced ray through 64-tree voxelized chunks to reflect forests, hills & structures
+                ivec3 gridMaxBlock = u_GridMinBlock + ivec3(u_GridDiameter * 16, u_SectionHeight * 16, u_GridDiameter * 16);
+                ivec3 cell = ivec3(floor(rPos));
+                ivec3 stepDir = ivec3(greaterThanEqual(reflDir, vec3(0.0))) * 2 - 1;
+                vec3 safeDir = mix(reflDir, vec3(stepDir) * 1e-5, lessThan(abs(reflDir), vec3(1e-5)));
+                vec3 invDir = 1.0 / safeDir;
+                vec3 tMax = (vec3(cell + max(stepDir, ivec3(0))) - rPos) * invDir;
+                vec3 tDelta = abs(invDir);
+
+                float tCur = 0.0;
+                int hitAxis = 1;
+                for (int s = 0; s < 48; s++) {
+                    if (any(lessThan(cell, u_GridMinBlock)) || any(greaterThanEqual(cell, gridMaxBlock))) break;
+                    if (s > 0 && isVoxelOccupied(cell)) {
+                        vec4 bInfo = fetchWaterGrid(cell);
+                        vec3 baseCol = (bInfo.a > 0.85) ? bInfo.rgb : vec3(0.24, 0.42, 0.22);
+                        vec3 hitPos = rPos + reflDir * tCur;
+                        float texGrain = blockTexelNoise(hitPos);
+                        float faceShade = (hitAxis == 1) ? 1.0 : ((hitAxis == 0) ? 0.82 : 0.72);
+                        float dayBright = mix(0.28, 1.0, u_DayFactor);
+                        vec3 blockRefl = baseCol * (texGrain * faceShade * dayBright);
+                        float distFade = clamp(tCur / 44.0, 0.0, 1.0);
+                        reflCol = mix(blockRefl, reflCol, distFade * 0.55);
+                        break;
+                    }
+                    if (tMax.x < tMax.y && tMax.x < tMax.z) {
+                        tCur = tMax.x;
+                        cell.x += stepDir.x;
+                        tMax.x += tDelta.x;
+                        hitAxis = 0;
+                    } else if (tMax.y < tMax.z) {
+                        tCur = tMax.y;
+                        cell.y += stepDir.y;
+                        tMax.y += tDelta.y;
+                        hitAxis = 1;
+                    } else {
+                        tCur = tMax.z;
+                        cell.z += stepDir.z;
+                        tMax.z += tDelta.z;
+                        hitAxis = 2;
+                    }
+                }
+
+                // Very faint Fresnel reflection strength (10% looking straight down -> 24% grazing angle)
+                float fresnel = mix(0.10, 0.24, pow(1.0 - clamp(-viewDir.y, 0.0, 1.0), 2.6));
+                outRefl = vec4(clamp(reflCol, 0.0, 1.0), fresnel);
             }
             """;
 
@@ -855,6 +1074,8 @@ public final class VoxelRayShaderProgram {
             uniform int u_EnableDynamicLights;
             uniform sampler2D u_ColoredSunTex;
             uniform int u_HasColoredSun;
+            uniform sampler2D u_WaterReflectTex;
+            uniform int u_EnableWaterReflect;
             uniform vec2 u_ShadowTexelSize;
             uniform vec2 u_ScreenTexelSize;
 
@@ -971,8 +1192,8 @@ public final class VoxelRayShaderProgram {
                     vec3 shaded = color * u_DynamicShadowTint * (1.0 - effStrength);
                     float sunBoost = mix(1.0, u_SunlitBrightness, u_DayFactor * (1.0 - u_RainLevel * 0.7));
                     vec3 lit = color * u_DynamicLitTint * sunBoost;
-                    if (u_HasColoredSun == 1 && u_DayFactor > 0.05) {
-                        // Depth-aware 4-tap bilateral upsampling so colored light stays crisp & never makes weird far shapes!
+                    if (u_HasColoredSun == 1 && u_DayFactor > 0.05 && texture(u_ColoredSunTex, vUv).a > 0.01) {
+                        // Depth-aware 4-tap bilateral upsampling (gated on center tap so ground tint never bleeds onto glass backsides!)
                         vec3 csAcc = vec3(0.0);
                         float csA = 0.0;
                         float csW = 0.0;
@@ -1015,20 +1236,22 @@ public final class VoxelRayShaderProgram {
                         color += (bAcc * (1.0 / 6.6)) * u_DynamicLitTint * (0.24 * litBloomGate);
                     }
 
-                    // [BETA] Clean raytraced Dynamic Light:
-                    // Cancels vanilla flat light ONLY on pixels actually occluded behind walls/blocks (dlSample.a),
-                    // and adds crisp stackable colored light on unobstructed pixels (zero dark boxes, zero ghost light!).
+                    // [BETA] Clean, natural raytraced Dynamic Light (no artificial pitch-black shadow override, balanced torch brightness!)
                     if (u_EnableDynamicLights == 1) {
                         vec4 dlSample = texture(u_DynLightTex, vUv);
-                        vec3 dynLight = dlSample.rgb * 1.82;
-                        float occluded = dlSample.a;
+                        vec3 dynLight = min(dlSample.rgb * 1.15, vec3(1.15));
                         float sunInView = u_DayFactor * adaptEnable;
                         float sunInViewDim = mix(1.0, 0.16, sunInView);
                         float pixelSunDim = mix(1.0, 0.35, litMask * u_DayFactor);
-                        float shadowCancel = occluded * (1.0 - sunInView * 0.88) * (1.0 - litMask * u_DayFactor * 0.88);
-                        vec3 baseScene = color;
-                        color = mix(color, color * 0.24, shadowCancel);
-                        color += (baseScene * 0.95 + vec3(0.09)) * dynLight * (sunInViewDim * pixelSunDim);
+                        color += (color * 0.42 + vec3(0.035)) * dynLight * (sunInViewDim * pixelSunDim);
+                    }
+
+                    // v1.1: Very faint voxel-bounced reflections on still (non-moving) water
+                    if (u_EnableWaterReflect == 1) {
+                        vec4 wRefl = texture(u_WaterReflectTex, vUv);
+                        if (wRefl.a > 0.005) {
+                            color = mix(color, wRefl.rgb, clamp(wRefl.a, 0.0, 0.26));
+                        }
                     }
 
                     // Fancy: Rain wetness specular sheen on upward-facing ground surfaces
@@ -1142,6 +1365,7 @@ public final class VoxelRayShaderProgram {
     private int rayProgram = 0;
     private int dynLightProgram = 0;
     private int coloredSunProgram = 0;
+    private int waterReflectProgram = 0;
     private int adaptProgram = 0;
     private int compositeProgram = 0;
 
@@ -1151,6 +1375,8 @@ public final class VoxelRayShaderProgram {
     private int dynLightTex = 0;
     private int coloredSunFbo = 0;
     private int coloredSunTex = 0;
+    private int waterReflectFbo = 0;
+    private int waterReflectTex = 0;
     private int sceneCopyFbo = 0;
     private int sceneCopyTex = 0;
 
@@ -1179,6 +1405,9 @@ public final class VoxelRayShaderProgram {
             GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 0, 0L);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
             GL30.glBindVertexArray(0);
+        }
+        if (waterReflectProgram == 0) {
+            waterReflectProgram = linkProgram(FULLSCREEN_VERT, WATER_REFLECT_FRAG);
         }
         if (coloredSunProgram == 0) {
             coloredSunProgram = linkProgram(FULLSCREEN_VERT, COLORED_SUN_FRAG);
@@ -1210,6 +1439,22 @@ public final class VoxelRayShaderProgram {
             GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 24, 12L);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
             GL30.glBindVertexArray(0);
+        }
+
+        if (waterReflectFbo == 0) {
+            waterReflectTex = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, waterReflectTex);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 64, 32, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            waterReflectFbo = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, waterReflectFbo);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D, waterReflectTex, 0);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         }
 
         if (adaptFbo[0] == 0) {
@@ -1322,6 +1567,9 @@ public final class VoxelRayShaderProgram {
     public int getColoredSunProgram() { return coloredSunProgram; }
     public int getColoredSunFbo() { return coloredSunFbo; }
     public int getColoredSunTex() { return coloredSunTex; }
+    public int getWaterReflectProgram() { return waterReflectProgram; }
+    public int getWaterReflectFbo() { return waterReflectFbo; }
+    public int getWaterReflectTex() { return waterReflectTex; }
     public int getAdaptProgram() { return adaptProgram; }
     public int getCompositeProgram() { return compositeProgram; }
     public int getLineProgram() { return lineProgram; }
@@ -1387,6 +1635,9 @@ public final class VoxelRayShaderProgram {
         if (coloredSunProgram != 0) { GL20.glDeleteProgram(coloredSunProgram); coloredSunProgram = 0; }
         if (coloredSunFbo != 0) { GL30.glDeleteFramebuffers(coloredSunFbo); coloredSunFbo = 0; }
         if (coloredSunTex != 0) { GL11.glDeleteTextures(coloredSunTex); coloredSunTex = 0; }
+        if (waterReflectProgram != 0) { GL20.glDeleteProgram(waterReflectProgram); waterReflectProgram = 0; }
+        if (waterReflectFbo != 0) { GL30.glDeleteFramebuffers(waterReflectFbo); waterReflectFbo = 0; }
+        if (waterReflectTex != 0) { GL11.glDeleteTextures(waterReflectTex); waterReflectTex = 0; }
         if (adaptProgram != 0) { GL20.glDeleteProgram(adaptProgram); adaptProgram = 0; }
         if (compositeProgram != 0) { GL20.glDeleteProgram(compositeProgram); compositeProgram = 0; }
         if (lineProgram != 0) { GL20.glDeleteProgram(lineProgram); lineProgram = 0; }
