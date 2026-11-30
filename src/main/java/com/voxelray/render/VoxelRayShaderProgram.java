@@ -58,6 +58,7 @@ public final class VoxelRayShaderProgram {
             uniform vec3 u_ModelHalf[80];
             uniform vec2 u_ModelRot[80]; // (cosYaw, sinYaw)
             // Debug mode uniforms
+            uniform int u_EnableLightPriority;
             uniform int u_DebugVoxelView;
             uniform int u_RayLockActive;
             uniform vec3 u_LockedCamPos;
@@ -265,7 +266,7 @@ public final class VoxelRayShaderProgram {
                 if (u_IsNight == 1) {
                     // Nighttime: no sun, skip sun shadow tracing completely!
                     shadowVal = 1.0;
-                } else if (!isThinFoliage && !isSelfGlass && ndotl <= 0.04) {
+                } else if (!isThinFoliage && !isSelfGlass && ndotl <= ((u_EnableLightPriority == 1) ? 0.065 : 0.04)) {
                     shadowVal = 0.0;
                 } else {
                     float distBias = 0.06 + camDist * 0.002;
@@ -831,6 +832,7 @@ public final class VoxelRayShaderProgram {
             uniform int u_GridDiameter;
             uniform int u_SectionHeight;
             uniform int u_EnableReflectedLighting;
+            uniform int u_WaterReflectSteps;
             uniform int u_EnableFancyWater;
             uniform float u_TimeSec;
             uniform vec3 u_DynamicLitTint;
@@ -1031,14 +1033,16 @@ public final class VoxelRayShaderProgram {
 
                 float tCur = 0.0;
                 int hitAxis = 1;
-                for (int s = 0; s < 48; s++) {
+                float maxReflDist = max(20.0, float(u_WaterReflectSteps) * 0.92);
+                for (int s = 0; s < 96; s++) {
+                    if (s >= u_WaterReflectSteps) break;
                     if (any(lessThan(cell, u_GridMinBlock)) || any(greaterThanEqual(cell, gridMaxBlock))) break;
                     if (s > 0 && isVoxelOccupied(cell)) {
                         vec4 bInfo = fetchWaterGrid(cell);
-                        vec3 baseCol = (bInfo.a > 0.85) ? bInfo.rgb : vec3(0.24, 0.42, 0.22);
+                        vec3 baseCol = (bInfo.a > 0.68) ? bInfo.rgb : vec3(0.24, 0.42, 0.22);
                         vec3 hitPos = rPos + reflDir * tCur;
                         float texGrain = blockTexelNoise(hitPos);
-                        float faceShade = (hitAxis == 1) ? 1.0 : ((hitAxis == 0) ? 0.82 : 0.72);
+                        float faceShade = (hitAxis == 1) ? 1.0 : ((hitAxis == 0) ? 0.84 : 0.74);
                         float dayBright = mix(0.28, 1.0, u_DayFactor);
                         vec3 reflLightMult = vec3(1.0);
                         if (u_EnableReflectedLighting == 1) {
@@ -1048,38 +1052,42 @@ public final class VoxelRayShaderProgram {
                                     (hitAxis == 1) ? -float(stepDir.y) : 0.0,
                                     (hitAxis == 2) ? -float(stepDir.z) : 0.0
                             );
-                            vec3 sPos = hitPos + nOff * 0.08 + sDir * 0.08;
-                            ivec3 sCell = ivec3(floor(sPos));
-                            ivec3 sStep = ivec3(greaterThanEqual(sDir, vec3(0.0))) * 2 - 1;
-                            vec3 sSafe = mix(sDir, vec3(sStep) * 1e-5, lessThan(abs(sDir), vec3(1e-5)));
-                            vec3 sInv = 1.0 / sSafe;
-                            vec3 sTMax = (vec3(sCell + max(sStep, ivec3(0))) - sPos) * sInv;
-                            vec3 sTDelta = abs(sInv);
-                            float reflLit = 1.0;
-                            for (int k = 0; k < 24; k++) {
-                                if (any(lessThan(sCell, u_GridMinBlock)) || any(greaterThanEqual(sCell, gridMaxBlock))) break;
-                                if (k > 0 && isVoxelOccupied(sCell)) {
-                                    reflLit = 0.0;
-                                    break;
-                                }
-                                if (sTMax.x < sTMax.y && sTMax.x < sTMax.z) {
-                                    sCell.x += sStep.x;
-                                    sTMax.x += sTDelta.x;
-                                } else if (sTMax.y < sTMax.z) {
-                                    sCell.y += sStep.y;
-                                    sTMax.y += sTDelta.y;
-                                } else {
-                                    sCell.z += sStep.z;
-                                    sTMax.z += sTDelta.z;
+                            float ndl = dot(nOff, sDir);
+                            float reflLit = 0.0;
+                            if (ndl > 0.02 && u_DayFactor > 0.02) {
+                                reflLit = 1.0;
+                                vec3 sPos = hitPos + nOff * 0.14;
+                                ivec3 sCell = ivec3(floor(sPos));
+                                ivec3 sStep = ivec3(greaterThanEqual(sDir, vec3(0.0))) * 2 - 1;
+                                vec3 sSafe = mix(sDir, vec3(sStep) * 1e-5, lessThan(abs(sDir), vec3(1e-5)));
+                                vec3 sInv = 1.0 / sSafe;
+                                vec3 sTMax = (vec3(sCell + max(sStep, ivec3(0))) - sPos) * sInv;
+                                vec3 sTDelta = abs(sInv);
+                                for (int k = 0; k < 36; k++) {
+                                    if (any(lessThan(sCell, u_GridMinBlock)) || any(greaterThanEqual(sCell, gridMaxBlock))) break;
+                                    if (sCell != cell && isVoxelOccupied(sCell)) {
+                                        reflLit = 0.0;
+                                        break;
+                                    }
+                                    if (sTMax.x < sTMax.y && sTMax.x < sTMax.z) {
+                                        sCell.x += sStep.x;
+                                        sTMax.x += sTDelta.x;
+                                    } else if (sTMax.y < sTMax.z) {
+                                        sCell.y += sStep.y;
+                                        sTMax.y += sTDelta.y;
+                                    } else {
+                                        sCell.z += sStep.z;
+                                        sTMax.z += sTDelta.z;
+                                    }
                                 }
                             }
-                            vec3 litCol = u_DynamicLitTint * 1.08;
-                            vec3 shdCol = u_DynamicShadowTint * 0.56;
+                            vec3 litCol = u_DynamicLitTint * (1.06 + 0.28 * max(ndl, 0.0));
+                            vec3 shdCol = u_DynamicShadowTint * 0.30;
                             reflLightMult = mix(shdCol, litCol, reflLit * u_DayFactor);
                         }
                         vec3 blockRefl = baseCol * reflLightMult * (texGrain * faceShade * dayBright);
-                        float distFade = clamp(tCur / 44.0, 0.0, 1.0);
-                        reflCol = mix(blockRefl, reflCol, distFade * 0.55);
+                        float distFade = clamp(tCur / maxReflDist, 0.0, 1.0);
+                        reflCol = mix(blockRefl, reflCol, distFade * 0.48);
                         break;
                     }
                     if (tMax.x < tMax.y && tMax.x < tMax.z) {
@@ -1107,8 +1115,245 @@ public final class VoxelRayShaderProgram {
                     vec3 waterTint = mix(vec3(0.06, 0.24, 0.34), vec3(0.10, 0.34, 0.44), u_DayFactor);
                     reflCol = mix(reflCol, mix(reflCol, waterTint, 0.24), ndotv * 0.65);
                 }
-                float fresnel = mix(0.16, 0.38, pow(1.0 - ndotv, 2.4)) * gridFade;
+                float fresnel = mix(0.20, 0.45, pow(1.0 - ndotv, 2.3)) * gridFade;
                 outRefl = vec4(clamp(reflCol, 0.0, 1.0), fresnel);
+            }
+            """;
+
+    // v1.3: Metallic / glossy light-source reflection pass (iron, gold, copper, diamond, quartz, etc.)
+    // Triggers only when dayFactor > 0.05 OR nearby light sources exist; reflects colored specular light blobs based on player POV bounce.
+    private static final String METAL_REFLECT_FRAG = """
+            #version 330 core
+            precision highp float;
+            precision highp int;
+            in vec2 vUv;
+            out vec4 outMetal;
+
+            uniform highp sampler2D u_SceneDepth;
+            uniform highp sampler2D u_VoxelTree;
+            uniform highp sampler2D u_WaterGrid;
+            uniform ivec3 u_WaterMin;
+            uniform highp sampler2D u_DynLightListTex;
+            uniform int u_DynLightCount;
+            uniform mat4 u_InvProjView;
+            uniform vec3 u_CameraPos;
+            uniform vec3 u_SunDir;
+            uniform float u_DayFactor;
+            uniform vec3 u_DynamicLitTint;
+            uniform ivec3 u_GridMinBlock;
+            uniform int u_GridDiameter;
+            uniform int u_SectionHeight;
+
+            float unpackS16(float loNorm, float hiNorm, float rng) {
+                float lo = floor(loNorm * 255.0 + 0.5);
+                float hi = floor(hiNorm * 255.0 + 0.5);
+                float iv = lo + hi * 256.0;
+                return (iv / 65535.0) * (2.0 * rng) - rng;
+            }
+
+            float unpackU16(float loNorm, float hiNorm, float maxV) {
+                float lo = floor(loNorm * 255.0 + 0.5);
+                float hi = floor(hiNorm * 255.0 + 0.5);
+                float iv = lo + hi * 256.0;
+                return (iv / 65535.0) * maxV;
+            }
+
+            uint fetchU32(int idx32) {
+                vec4 t = texelFetch(u_VoxelTree, ivec2(idx32 & 2047, idx32 >> 11), 0);
+                uvec4 b = uvec4(t * 255.0 + 0.5);
+                return b.r | (b.g << 8u) | (b.b << 16u) | (b.a << 24u);
+            }
+
+            uvec2 fetchNode(int index) {
+                int base = index << 1;
+                return uvec2(fetchU32(base), fetchU32(base + 1));
+            }
+
+            bool testBit64(uvec2 mask, int bit) {
+                if (bit < 32) return ((mask.x >> uint(bit)) & 1u) != 0u;
+                return ((mask.y >> uint(bit - 32)) & 1u) != 0u;
+            }
+
+            int popcount32(uint v) {
+                v = v - ((v >> 1u) & 0x55555555u);
+                v = (v & 0x33333333u) + ((v >> 2u) & 0x33333333u);
+                return int((((v + (v >> 4u)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24u);
+            }
+
+            int popcountBelow(uvec2 mask, int bit) {
+                if (bit == 0) return 0;
+                if (bit < 32) {
+                    uint m = (1u << uint(bit)) - 1u;
+                    return popcount32(mask.x & m);
+                }
+                int low = popcount32(mask.x);
+                int hiBit = bit - 32;
+                uint m = (hiBit == 32) ? 0xFFFFFFFFu : ((1u << uint(hiBit)) - 1u);
+                return low + popcount32(mask.y & m);
+            }
+
+            bool isVoxelOccupied(ivec3 worldBlock) {
+                ivec3 rel = worldBlock - u_GridMinBlock;
+                ivec3 sec = rel >> 4;
+                if (sec.x < 0 || sec.x >= u_GridDiameter ||
+                    sec.z < 0 || sec.z >= u_GridDiameter ||
+                    sec.y < 0 || sec.y >= u_SectionHeight) {
+                    return false;
+                }
+                int dirIdx = (sec.y * u_GridDiameter + sec.z) * u_GridDiameter + sec.x;
+                uint leafBase = fetchNode(dirIdx).x;
+                if (leafBase == 0xFFFFFFFFu) return false;
+                ivec3 local = rel & 15;
+                ivec3 c = local >> 2;
+                int cBit = (c.y << 4) | (c.z << 2) | c.x;
+                uvec2 coarse = fetchNode(int(leafBase));
+                if (!testBit64(coarse, cBit)) return false;
+                int leafSlot = int(leafBase) + 1 + popcountBelow(coarse, cBit);
+                uvec2 leaf = fetchNode(leafSlot);
+                ivec3 l = local & 3;
+                int lBit = (l.y << 4) | (l.z << 2) | l.x;
+                return testBit64(leaf, lBit);
+            }
+
+            vec4 fetchGrid(ivec3 worldBlock) {
+                ivec3 rel = worldBlock - u_WaterMin;
+                if (rel.x < 0 || rel.x >= 96 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 96) {
+                    return vec4(0.0);
+                }
+                int idx = (rel.y * 96 + rel.z) * 96 + rel.x;
+                return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
+            }
+
+            bool isMetalCell(vec4 g) {
+                return (g.a > 0.65 && g.a < 0.85);
+            }
+
+            bool hasLineOfSight(vec3 startPos, vec3 dir, float maxDist, ivec3 ignoreCell) {
+                ivec3 gridMax = u_GridMinBlock + ivec3(u_GridDiameter * 16, u_SectionHeight * 16, u_GridDiameter * 16);
+                ivec3 cell = ivec3(floor(startPos));
+                ivec3 stepD = ivec3(greaterThanEqual(dir, vec3(0.0))) * 2 - 1;
+                vec3 safeD = mix(dir, vec3(stepD) * 1e-5, lessThan(abs(dir), vec3(1e-5)));
+                vec3 invD = 1.0 / safeD;
+                vec3 tMax = (vec3(cell + max(stepD, ivec3(0))) - startPos) * invD;
+                vec3 tDelta = abs(invD);
+                float tCur = 0.0;
+                for (int k = 0; k < 20; k++) {
+                    if (tCur >= maxDist) break;
+                    if (any(lessThan(cell, u_GridMinBlock)) || any(greaterThanEqual(cell, gridMax))) break;
+                    if (cell != ignoreCell && isVoxelOccupied(cell)) return false;
+                    if (tMax.x < tMax.y && tMax.x < tMax.z) {
+                        tCur = tMax.x; cell.x += stepD.x; tMax.x += tDelta.x;
+                    } else if (tMax.y < tMax.z) {
+                        tCur = tMax.y; cell.y += stepD.y; tMax.y += tDelta.y;
+                    } else {
+                        tCur = tMax.z; cell.z += stepD.z; tMax.z += tDelta.z;
+                    }
+                }
+                return true;
+            }
+
+            void main() {
+                float depth = texture(u_SceneDepth, vUv).r;
+                if (depth >= 0.9999 || depth < 0.08) {
+                    outMetal = vec4(0.0);
+                    return;
+                }
+                vec4 ndc = vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                vec4 worldRel = u_InvProjView * ndc;
+                if (abs(worldRel.w) < 1e-5) {
+                    outMetal = vec4(0.0);
+                    return;
+                }
+                worldRel.xyz /= worldRel.w;
+                float camDist = length(worldRel.xyz);
+                if (camDist > 46.0) {
+                    outMetal = vec4(0.0);
+                    return;
+                }
+                vec3 viewDir = worldRel.xyz / max(camDist, 1e-4);
+                vec3 worldPos = worldRel.xyz + u_CameraPos;
+
+                ivec3 blkA = ivec3(floor(worldPos + viewDir * 0.04));
+                ivec3 blkB = ivec3(floor(worldPos - viewDir * 0.04));
+                vec4 gA = fetchGrid(blkA);
+                vec4 gB = fetchGrid(blkB);
+                ivec3 metalBlk = blkA;
+                vec4 metalInfo = gA;
+                if (!isMetalCell(gA)) {
+                    if (isMetalCell(gB)) {
+                        metalBlk = blkB;
+                        metalInfo = gB;
+                    } else {
+                        outMetal = vec4(0.0);
+                        return;
+                    }
+                }
+
+                // Reconstruct crisp cardinal face normal from screen-space worldPos derivatives
+                vec3 dpdx = dFdx(worldPos);
+                vec3 dpdy = dFdy(worldPos);
+                vec3 rawN = cross(dpdx, dpdy);
+                float nLen = length(rawN);
+                vec3 normal = vec3(0.0, 1.0, 0.0);
+                if (nLen > 1e-5) {
+                    vec3 cn = rawN / nLen;
+                    if (dot(cn, -viewDir) < 0.0) cn = -cn;
+                    vec3 an = abs(cn);
+                    if (an.x >= an.y && an.x >= an.z) normal = vec3(sign(cn.x), 0.0, 0.0);
+                    else if (an.y >= an.x && an.y >= an.z) normal = vec3(0.0, sign(cn.y), 0.0);
+                    else normal = vec3(0.0, 0.0, sign(cn.z));
+                }
+
+                vec3 reflDir = reflect(viewDir, normal);
+                vec3 metalTint = mix(vec3(1.0), metalInfo.rgb, 0.42);
+                vec3 accum = vec3(0.0);
+
+                // Trigger 1: Daytime sun reflection blob when bounce aligns with player POV
+                if (u_DayFactor > 0.05) {
+                    vec3 sDir = normalize(u_SunDir);
+                    if (dot(normal, sDir) > 0.02) {
+                        float sunAlign = max(dot(reflDir, sDir), 0.0);
+                        if (sunAlign > 0.65) {
+                            if (hasLineOfSight(worldPos + normal * 0.10, sDir, 24.0, metalBlk)) {
+                                float blob = pow(sunAlign, 20.0) * u_DayFactor;
+                                accum += u_DynamicLitTint * metalTint * (blob * 0.72);
+                            }
+                        }
+                    }
+                }
+
+                // Trigger 2: Nearby light sources in radius reflect as colored metallic blobs matching original color & intensity
+                for (int i = 0; i < 24; i++) {
+                    if (i >= u_DynLightCount) break;
+                    int tx = i * 4;
+                    vec4 t0 = texelFetch(u_DynLightListTex, ivec2(tx, 0), 0);
+                    vec4 t1 = texelFetch(u_DynLightListTex, ivec2(tx + 1, 0), 0);
+                    vec4 t2 = texelFetch(u_DynLightListTex, ivec2(tx + 2, 0), 0);
+                    vec3 lRel = vec3(
+                        unpackS16(t0.r, t0.g, 64.0),
+                        unpackS16(t0.b, t0.a, 64.0),
+                        unpackS16(t1.r, t1.g, 64.0)
+                    );
+                    float lRad = unpackU16(t1.b, t1.a, 32.0);
+                    vec3 lPos = u_CameraPos + lRel;
+                    vec3 toL = lPos - worldPos;
+                    float dist = length(toL);
+                    float maxR = lRad * 1.45;
+                    if (dist < 0.08 || dist > maxR) continue;
+                    vec3 lDir = toL / dist;
+                    if (dot(normal, lDir) <= 0.02) continue;
+                    float align = max(dot(reflDir, lDir), 0.0);
+                    if (align <= 0.55) continue;
+                    if (!hasLineOfSight(worldPos + normal * 0.08, lDir, max(0.0, dist - 0.55), metalBlk)) continue;
+                    float att = clamp(1.0 - dist / maxR, 0.0, 1.0);
+                    att = att * att;
+                    float intensity = clamp(lRad / 14.0, 0.35, 1.35);
+                    float blob = pow(align, 16.0) * att * intensity;
+                    accum += t2.rgb * metalTint * (blob * 0.85);
+                }
+
+                float distFade = 1.0 - smoothstep(34.0, 46.0, camDist);
+                outMetal = vec4(clamp(accum * distFade, 0.0, 1.0), 1.0);
             }
             """;
 
@@ -1163,8 +1408,16 @@ public final class VoxelRayShaderProgram {
             uniform int u_HasColoredSun;
             uniform sampler2D u_WaterReflectTex;
             uniform int u_EnableWaterReflect;
+            uniform sampler2D u_MetalReflectTex;
+            uniform int u_EnableMetalReflect;
             uniform vec2 u_ShadowTexelSize;
             uniform vec2 u_ScreenTexelSize;
+            uniform float u_FarPlane;
+            uniform int u_EnableShadowGradient;
+            uniform float u_ShadowGradBlocks;
+            uniform float u_ShadowGradPixels;
+            uniform int u_EnableSmallShadowSoften;
+            uniform int u_EnableLightPriority;
 
             // Dynamic biome + weather + time-of-day atmosphere
             uniform float u_ShadowStrength;
@@ -1274,13 +1527,60 @@ public final class VoxelRayShaderProgram {
                         litMask = min(litMask, 1.0 - ao);
                     }
 
+                    // v1.3: Near-Shadow Gradient Maker (smoothly fades lit pixels into nearby dark shadow edges over N pixels)
+                    if (u_EnableShadowGradient == 1 && u_DayFactor > 0.05 && litMask > 0.35 && u_ShadowGradPixels >= 1.0) {
+                        float zNdc = centerMask.b * 2.0 - 1.0;
+                        float linDist = (2.0 * 0.05 * u_FarPlane) / max(u_FarPlane + 0.05 - zNdc * (u_FarPlane - 0.05), 1e-4);
+                        if (linDist < u_ShadowGradBlocks) {
+                            float rangeFade = 1.0 - smoothstep(u_ShadowGradBlocks * 0.72, u_ShadowGradBlocks, linDist);
+                            vec2 gDirs[8] = vec2[8](
+                                vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+                                vec2( 0.7071,  0.7071), vec2(-0.7071,  0.7071), vec2( 0.7071, -0.7071), vec2(-0.7071, -0.7071)
+                            );
+                            float minNormDist = 1.0;
+                            for (int ring = 1; ring <= 3; ring++) {
+                                float frac = float(ring) * (1.0 / 3.0);
+                                float pxR = u_ShadowGradPixels * frac;
+                                for (int d = 0; d < 8; d++) {
+                                    vec2 guv = clamp(vUv + gDirs[d] * (u_ScreenTexelSize * pxR), vec2(0.001), vec2(0.999));
+                                    vec4 gm = texture(u_ShadowMask, guv);
+                                    if (gm.g > 0.5 && gm.r < 0.45 && abs(centerMask.b - gm.b) < 0.012) {
+                                        minNormDist = min(minNormDist, frac);
+                                    }
+                                }
+                            }
+                            if (minNormDist < 1.0) {
+                                float gradFactor = smoothstep(0.0, 1.0, minNormDist);
+                                litMask = mix(litMask, min(litMask, gradFactor), rangeFade);
+                            }
+                        }
+                    }
+
+                    // v1.3: Very small shadows covering only 1 to 14 rays are half as dark
+                    if (u_EnableSmallShadowSoften == 1 && u_DayFactor > 0.05 && litMask < 0.55) {
+                        int shdRayCount = 0;
+                        for (int sy = -2; sy <= 2; sy++) {
+                            for (int sx = -2; sx <= 2; sx++) {
+                                vec2 suv2 = clamp(vUv + vec2(float(sx), float(sy)) * u_ShadowTexelSize, vec2(0.001), vec2(0.999));
+                                vec4 sm2 = texture(u_ShadowMask, suv2);
+                                if (sm2.g > 0.5 && sm2.r < 0.5) {
+                                    shdRayCount++;
+                                }
+                            }
+                        }
+                        if (shdRayCount >= 1 && shdRayCount <= 14) {
+                            effStrength *= 0.5;
+                        }
+                    }
+
                     // Painterly Warm-Sun / Cool-Shadow art style:
                     // Luminous cool-tinted shadows + noticeably brighter, warmer sunlit areas
                     vec3 shaded = color * u_DynamicShadowTint * (1.0 - effStrength);
                     float sunBoost = mix(1.0, u_SunlitBrightness, u_DayFactor * (1.0 - u_RainLevel * 0.7));
                     vec3 lit = color * u_DynamicLitTint * sunBoost;
-                    if (u_HasColoredSun == 1 && u_DayFactor > 0.05 && texture(u_ColoredSunTex, vUv).a > 0.01) {
-                        // Depth-aware 4-tap bilateral upsampling (gated on center tap so ground tint never bleeds onto glass backsides!)
+                    // v1.3: Deterministic Light Priority (Anti Z-Fight): Shadow > Colored Glass > Sun (Dynamic Lights still mix!)
+                    bool allowColored = (u_EnableLightPriority == 0) || (litMask >= 0.35);
+                    if (allowColored && u_HasColoredSun == 1 && u_DayFactor > 0.05 && texture(u_ColoredSunTex, vUv).a > 0.01) {
                         vec3 csAcc = vec3(0.0);
                         float csA = 0.0;
                         float csW = 0.0;
@@ -1296,6 +1596,9 @@ public final class VoxelRayShaderProgram {
                         if (csW > 0.0001 && csA > 0.001) {
                             vec3 cTint = csAcc / csA;
                             float cBlend = clamp(csA / csW, 0.0, 1.0);
+                            if (u_EnableLightPriority == 1) {
+                                cBlend = smoothstep(0.12, 0.28, cBlend);
+                            }
                             lit = mix(lit, lit * cTint, cBlend);
                         }
                     }
@@ -1333,12 +1636,18 @@ public final class VoxelRayShaderProgram {
                         color += (color * 0.42 + vec3(0.035)) * dynLight * (sunInViewDim * pixelSunDim);
                     }
 
-                    // v1.2.1: High-res calm voxel-bounced reflections on still (non-moving) water (30% less transparent)
+                    // v1.3: Configurable-res calm voxel-bounced reflections on still water (slightly higher opacity)
                     if (u_EnableWaterReflect == 1) {
                         vec4 wRefl = texture(u_WaterReflectTex, vUv);
                         if (wRefl.a > 0.005) {
-                            color = mix(color, wRefl.rgb, clamp(wRefl.a, 0.0, 0.40));
+                            color = mix(color, wRefl.rgb, clamp(wRefl.a, 0.0, 0.48));
                         }
+                    }
+
+                    // v1.3: Metallic / glossy light-source reflection blobs (sun & nearby lights)
+                    if (u_EnableMetalReflect == 1) {
+                        vec3 mRefl = texture(u_MetalReflectTex, vUv).rgb;
+                        color += mRefl;
                     }
 
                     // Fancy: Rain wetness specular sheen on upward-facing ground surfaces
@@ -1453,6 +1762,7 @@ public final class VoxelRayShaderProgram {
     private int dynLightProgram = 0;
     private int coloredSunProgram = 0;
     private int waterReflectProgram = 0;
+    private int metalReflectProgram = 0;
     private int adaptProgram = 0;
     private int compositeProgram = 0;
 
@@ -1464,6 +1774,8 @@ public final class VoxelRayShaderProgram {
     private int coloredSunTex = 0;
     private int waterReflectFbo = 0;
     private int waterReflectTex = 0;
+    private int metalReflectFbo = 0;
+    private int metalReflectTex = 0;
     private int sceneCopyFbo = 0;
     private int sceneCopyTex = 0;
 
@@ -1476,8 +1788,10 @@ public final class VoxelRayShaderProgram {
     private int cachedHeight = -1;
     private int cachedShadowW = -1;
     private int cachedShadowH = -1;
+    private int cachedWaterW = -1;
+    private int cachedWaterH = -1;
 
-    public void ensureInitialized(int width, int height, int downscale) {
+    public void ensureInitialized(int width, int height, int downscale, int waterReflW) {
         if (emptyVao == 0) {
             emptyVao = GL30.glGenVertexArrays();
             quadVbo = GL15.glGenBuffers();
@@ -1495,6 +1809,9 @@ public final class VoxelRayShaderProgram {
         }
         if (waterReflectProgram == 0) {
             waterReflectProgram = linkProgram(FULLSCREEN_VERT, WATER_REFLECT_FRAG);
+        }
+        if (metalReflectProgram == 0) {
+            metalReflectProgram = linkProgram(FULLSCREEN_VERT, METAL_REFLECT_FRAG);
         }
         if (coloredSunProgram == 0) {
             coloredSunProgram = linkProgram(FULLSCREEN_VERT, COLORED_SUN_FRAG);
@@ -1528,10 +1845,14 @@ public final class VoxelRayShaderProgram {
             GL30.glBindVertexArray(0);
         }
 
-        if (waterReflectFbo == 0) {
+        int rw = Math.max(128, Math.min(640, waterReflW));
+        int rh = Math.max(64, rw / 2);
+        if (waterReflectFbo == 0 || rw != cachedWaterW || rh != cachedWaterH) {
+            if (waterReflectFbo != 0) GL30.glDeleteFramebuffers(waterReflectFbo);
+            if (waterReflectTex != 0) GL11.glDeleteTextures(waterReflectTex);
             waterReflectTex = GL11.glGenTextures();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, waterReflectTex);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 384, 192, 0,
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, rw, rh, 0,
                     GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
@@ -1541,6 +1862,24 @@ public final class VoxelRayShaderProgram {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, waterReflectFbo);
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                     GL11.GL_TEXTURE_2D, waterReflectTex, 0);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            cachedWaterW = rw;
+            cachedWaterH = rh;
+        }
+
+        if (metalReflectFbo == 0) {
+            metalReflectTex = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, metalReflectTex);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 384, 192, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 0L);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            metalReflectFbo = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, metalReflectFbo);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D, metalReflectTex, 0);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         }
 
@@ -1657,6 +1996,11 @@ public final class VoxelRayShaderProgram {
     public int getWaterReflectProgram() { return waterReflectProgram; }
     public int getWaterReflectFbo() { return waterReflectFbo; }
     public int getWaterReflectTex() { return waterReflectTex; }
+    public int getWaterReflectWidth() { return cachedWaterW; }
+    public int getWaterReflectHeight() { return cachedWaterH; }
+    public int getMetalReflectProgram() { return metalReflectProgram; }
+    public int getMetalReflectFbo() { return metalReflectFbo; }
+    public int getMetalReflectTex() { return metalReflectTex; }
     public int getAdaptProgram() { return adaptProgram; }
     public int getCompositeProgram() { return compositeProgram; }
     public int getLineProgram() { return lineProgram; }
@@ -1725,6 +2069,10 @@ public final class VoxelRayShaderProgram {
         if (waterReflectProgram != 0) { GL20.glDeleteProgram(waterReflectProgram); waterReflectProgram = 0; }
         if (waterReflectFbo != 0) { GL30.glDeleteFramebuffers(waterReflectFbo); waterReflectFbo = 0; }
         if (waterReflectTex != 0) { GL11.glDeleteTextures(waterReflectTex); waterReflectTex = 0; }
+        if (metalReflectProgram != 0) { GL20.glDeleteProgram(metalReflectProgram); metalReflectProgram = 0; }
+        if (metalReflectFbo != 0) { GL30.glDeleteFramebuffers(metalReflectFbo); metalReflectFbo = 0; }
+        if (metalReflectTex != 0) { GL11.glDeleteTextures(metalReflectTex); metalReflectTex = 0; }
+        cachedWaterW = cachedWaterH = -1;
         if (adaptProgram != 0) { GL20.glDeleteProgram(adaptProgram); adaptProgram = 0; }
         if (compositeProgram != 0) { GL20.glDeleteProgram(compositeProgram); compositeProgram = 0; }
         if (lineProgram != 0) { GL20.glDeleteProgram(lineProgram); lineProgram = 0; }

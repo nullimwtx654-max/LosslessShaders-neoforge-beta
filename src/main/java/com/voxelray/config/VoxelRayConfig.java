@@ -36,6 +36,8 @@ public final class VoxelRayConfig {
                 CLIENT.enableWaterReflections.set(false);
                 CLIENT.enableFancyWater.set(false);
                 CLIENT.enableReflectedLighting.set(false);
+                CLIENT.enableMetallicReflections.set(false);
+                CLIENT.enableShadowGradient.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
                 CLIENT.enableEntityTargetedRays.set(false);
@@ -55,6 +57,8 @@ public final class VoxelRayConfig {
                 CLIENT.enableWaterReflections.set(false);
                 CLIENT.enableFancyWater.set(false);
                 CLIENT.enableReflectedLighting.set(false);
+                CLIENT.enableMetallicReflections.set(false);
+                CLIENT.enableShadowGradient.set(false);
                 CLIENT.enableAcesTonemap.set(true);
                 CLIENT.enablePlayerTargetedRays.set(false);
                 CLIENT.enableEntityTargetedRays.set(false);
@@ -74,6 +78,8 @@ public final class VoxelRayConfig {
                 CLIENT.enableWaterReflections.set(true);
                 CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
+                CLIENT.enableMetallicReflections.set(true);
+                CLIENT.enableShadowGradient.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
             case "least_potato", "leastpotato" -> {
@@ -90,6 +96,8 @@ public final class VoxelRayConfig {
                 CLIENT.enableWaterReflections.set(true);
                 CLIENT.enableFancyWater.set(true);
                 CLIENT.enableReflectedLighting.set(true);
+                CLIENT.enableMetallicReflections.set(true);
+                CLIENT.enableShadowGradient.set(true);
                 CLIENT.enableAcesTonemap.set(true);
             }
             default -> {
@@ -237,6 +245,14 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue enableWaterReflections;
         public final ModConfigSpec.BooleanValue enableFancyWater;
         public final ModConfigSpec.BooleanValue enableReflectedLighting;
+        public final ModConfigSpec.IntValue waterReflectResolution;
+        public final ModConfigSpec.IntValue waterReflectSteps;
+        public final ModConfigSpec.BooleanValue enableMetallicReflections;
+        public final ModConfigSpec.BooleanValue enableShadowGradient;
+        public final ModConfigSpec.IntValue shadowGradientChunks;
+        public final ModConfigSpec.IntValue shadowGradientPixels;
+        public final ModConfigSpec.BooleanValue enableSmallShadowSoften;
+        public final ModConfigSpec.BooleanValue enableLightPriority;
 
         // Dynamic atmosphere & color tuning
         public final ModConfigSpec.DoubleValue shadowStrength;
@@ -346,6 +362,30 @@ public final class VoxelRayConfig {
             enableReflectedLighting = builder
                     .comment("Compute sunlight/shadow lighting on non-sky blocks inside water reflections.")
                     .define("enableReflectedLighting", true);
+            waterReflectResolution = builder
+                    .comment("Horizontal width of the water reflection ray grid (height is half; 128 to 640, default 384).")
+                    .defineInRange("waterReflectResolution", 384, 128, 640);
+            waterReflectSteps = builder
+                    .comment("Maximum voxel steps marched by each water reflection ray (24 to 96, default 48).")
+                    .defineInRange("waterReflectSteps", 48, 24, 96);
+            enableMetallicReflections = builder
+                    .comment("Metallic/glossy blocks (iron, gold, copper, diamond, quartz, etc.) reflect the sun and nearby lights as colored specular blobs.")
+                    .define("enableMetallicReflections", true);
+            enableShadowGradient = builder
+                    .comment("Near-Shadow Gradient Maker: smoothly transitions lit pixels into dark shadows near the player.")
+                    .define("enableShadowGradient", true);
+            shadowGradientChunks = builder
+                    .comment("Chunk radius around the player where the Shadow Gradient Maker is active (1 to 8 chunks, default 4).")
+                    .defineInRange("shadowGradientChunks", 4, 1, 8);
+            shadowGradientPixels = builder
+                    .comment("Number of screen pixels on the lit side over which light gradually fades into a dark shadow (4 to 24 px, default 12).")
+                    .defineInRange("shadowGradientPixels", 12, 4, 24);
+            enableSmallShadowSoften = builder
+                    .comment("Very small shadows covering only 1 to 14 rays are rendered half as dark.")
+                    .define("enableSmallShadowSoften", true);
+            enableLightPriority = builder
+                    .comment("Deterministic lighting priority rules to eliminate light/color z-fighting (Dynamic Lights still mix). ON by default.")
+                    .define("enableLightPriority", true);
             builder.pop();
 
             builder.push("color_tuning");

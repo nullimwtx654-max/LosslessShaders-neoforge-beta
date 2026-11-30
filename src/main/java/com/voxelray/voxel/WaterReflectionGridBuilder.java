@@ -21,12 +21,14 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Scans a 64x32x64 block window around the player for:
- *  - Still (non-moving) water source blocks -> encoded with A = 128 (0.5)
- *  - Solid/foliage reflector blocks (forests, terrain, structures) -> encoded with rich RGB albedo + A = 255 (1.0)
+ * Scans a 96x32x96 block window around the player for:
+ *  - Still (non-moving) water source blocks -> encoded with A = 128 (0.50)
+ *  - Metallic / glossy reflector blocks (iron, gold, copper, diamond, emerald, netherite, quartz, amethyst, etc.)
+ *    -> encoded with RGB albedo + A = 192 (0.75)
+ *  - Solid/foliage reflector blocks (forests, terrain, structures, lava) -> encoded with rich RGB albedo + A = 255 (1.0)
  *  - Air & moving/flowing water -> encoded with 0 (A = 0.0)
  *
- * Zero-cost fast path: if no still water exists in range, hasStillWater == false so the GPU skips reflections.
+ * Zero-cost fast paths: tracks hasStillWater and hasMetallicBlocks independently so GPU passes skip when none exist.
  */
 public final class WaterReflectionGridBuilder {
     public static final int SIZE_X = 96;
@@ -41,6 +43,7 @@ public final class WaterReflectionGridBuilder {
     private int minY = Integer.MIN_VALUE;
     private int minZ = Integer.MIN_VALUE;
     private boolean hasStillWater = false;
+    private boolean hasMetallicBlocks = false;
 
     private int glTextureId = 0;
     private boolean allocated = false;
@@ -69,6 +72,7 @@ public final class WaterReflectionGridBuilder {
         minZ = targetMinZ;
 
         boolean foundWater = false;
+        boolean foundMetal = false;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int idx = 0;
         for (int dy = 0; dy < SIZE_Y; dy++) {
@@ -81,14 +85,52 @@ public final class WaterReflectionGridBuilder {
                     int rgba = encodeBlock(state);
                     packedGrid[idx++] = rgba;
                     int a = (rgba >>> 24) & 0xFF;
-                    if (a >= 100 && a <= 160) {
+                    if (a >= 100 && a <= 155) {
                         foundWater = true;
+                    } else if (a >= 165 && a <= 220) {
+                        foundMetal = true;
                     }
                 }
             }
         }
         hasStillWater = foundWater;
+        hasMetallicBlocks = foundMetal;
         dirty = true;
+    }
+
+    private static boolean isMetallicOrGlossy(Block b, String path) {
+        return b == Blocks.IRON_BLOCK
+                || b == Blocks.RAW_IRON_BLOCK
+                || b == Blocks.GOLD_BLOCK
+                || b == Blocks.RAW_GOLD_BLOCK
+                || b == Blocks.DIAMOND_BLOCK
+                || b == Blocks.EMERALD_BLOCK
+                || b == Blocks.NETHERITE_BLOCK
+                || b == Blocks.AMETHYST_BLOCK
+                || b == Blocks.BUDDING_AMETHYST
+                || b == Blocks.BEACON
+                || b == Blocks.LODESTONE
+                || b == Blocks.GILDED_BLACKSTONE
+                || b == Blocks.HEAVY_CORE
+                || b == Blocks.ANVIL
+                || b == Blocks.CHIPPED_ANVIL
+                || b == Blocks.DAMAGED_ANVIL
+                || b == Blocks.CAULDRON
+                || b == Blocks.WATER_CAULDRON
+                || b == Blocks.IRON_BARS
+                || b == Blocks.IRON_DOOR
+                || b == Blocks.IRON_TRAPDOOR
+                || b == Blocks.CHAIN
+                || path.contains("copper_block")
+                || path.contains("cut_copper")
+                || path.contains("chiseled_copper")
+                || path.contains("copper_bulb")
+                || path.contains("copper_grate")
+                || path.contains("copper_door")
+                || path.contains("copper_trapdoor")
+                || path.contains("quartz_block")
+                || path.contains("smooth_quartz")
+                || path.contains("amethyst_cluster");
     }
 
     private static int encodeBlock(BlockState state) {
@@ -96,40 +138,59 @@ public final class WaterReflectionGridBuilder {
 
         FluidState fs = state.getFluidState();
         if (!fs.isEmpty()) {
-            // ONLY still (non-moving) water source blocks get reflections! Moving/flowing water returns 0.
+            // ONLY still (non-moving) water source blocks get water reflections!
             if (fs.is(FluidTags.WATER) && fs.isSource() && !state.canOcclude()) {
-                return (0) | (0 << 8) | (0 << 16) | (128 << 24);
+                return (128 << 24);
+            }
+            if (fs.is(FluidTags.LAVA)) {
+                return packRgb(255, 118, 28, 255);
             }
             if (!state.canOcclude()) return 0;
         }
 
+        Block b = state.getBlock();
+        String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
+
+        if (isMetallicOrGlossy(b, path)) {
+            if (b == Blocks.GOLD_BLOCK || b == Blocks.RAW_GOLD_BLOCK) return packRgb(248, 214, 78, 192);
+            if (b == Blocks.IRON_BLOCK || b == Blocks.RAW_IRON_BLOCK) return packRgb(226, 232, 238, 192);
+            if (b == Blocks.DIAMOND_BLOCK) return packRgb(108, 238, 232, 192);
+            if (b == Blocks.EMERALD_BLOCK) return packRgb(74, 224, 116, 192);
+            if (b == Blocks.NETHERITE_BLOCK) return packRgb(112, 102, 116, 192);
+            if (path.contains("copper")) return packRgb(214, 134, 96, 192);
+            if (path.contains("amethyst")) return packRgb(186, 128, 236, 192);
+            int col = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+            int r = Math.max(80, (col >> 16) & 0xFF);
+            int g = Math.max(80, (col >> 8) & 0xFF);
+            int bl = Math.max(80, col & 0xFF);
+            return packRgb(r, g, bl, 192);
+        }
+
         if (state.is(BlockTags.LEAVES)) {
-            String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-            if (path.contains("cherry")) return packRgb(235, 165, 195);
-            if (path.contains("spruce")) return packRgb(42, 78, 48);
-            if (path.contains("birch")) return packRgb(92, 138, 62);
-            return packRgb(56, 118, 44); // lush forest green
+            if (path.contains("cherry")) return packRgb(235, 165, 195, 255);
+            if (path.contains("spruce")) return packRgb(42, 78, 48, 255);
+            if (path.contains("birch")) return packRgb(92, 138, 62, 255);
+            return packRgb(56, 118, 44, 255);
         }
         if (!state.canOcclude()) {
             return 0;
         }
 
-        Block b = state.getBlock();
-        if (b == Blocks.GRASS_BLOCK) return packRgb(88, 146, 62);
-        if (b == Blocks.SAND || b == Blocks.SANDSTONE) return packRgb(218, 204, 152);
-        if (b == Blocks.SNOW_BLOCK || b == Blocks.POWDER_SNOW) return packRgb(236, 242, 248);
-        if (state.is(BlockTags.LOGS)) return packRgb(108, 78, 48);
-        if (state.is(BlockTags.PLANKS)) return packRgb(166, 128, 76);
+        if (b == Blocks.GRASS_BLOCK) return packRgb(88, 146, 62, 255);
+        if (b == Blocks.SAND || b == Blocks.SANDSTONE) return packRgb(218, 204, 152, 255);
+        if (b == Blocks.SNOW_BLOCK || b == Blocks.POWDER_SNOW) return packRgb(236, 242, 248, 255);
+        if (state.is(BlockTags.LOGS)) return packRgb(108, 78, 48, 255);
+        if (state.is(BlockTags.PLANKS)) return packRgb(166, 128, 76, 255);
 
         int col = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
         int r = Math.max(28, (col >> 16) & 0xFF);
         int g = Math.max(28, (col >> 8) & 0xFF);
         int bl = Math.max(28, col & 0xFF);
-        return packRgb(r, g, bl);
+        return packRgb(r, g, bl, 255);
     }
 
-    private static int packRgb(int r, int g, int b) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (0xFF << 24);
+    private static int packRgb(int r, int g, int b, int a) {
+        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
     }
 
     public int uploadIfDirty() {
@@ -205,6 +266,7 @@ public final class WaterReflectionGridBuilder {
     public int getMinY() { return minY; }
     public int getMinZ() { return minZ; }
     public boolean hasStillWater() { return hasStillWater && minX != Integer.MIN_VALUE; }
+    public boolean hasMetallicBlocks() { return hasMetallicBlocks && minX != Integer.MIN_VALUE; }
 
     public void destroy() {
         if (glTextureId != 0) {
@@ -214,6 +276,7 @@ public final class WaterReflectionGridBuilder {
         allocated = false;
         dirty = true;
         hasStillWater = false;
+        hasMetallicBlocks = false;
         minX = minY = minZ = Integer.MIN_VALUE;
     }
 }

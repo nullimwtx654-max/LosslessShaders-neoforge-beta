@@ -3,6 +3,7 @@ package com.voxelray.voxel;
 import com.voxelray.config.VoxelRayConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BlockItem;
@@ -30,9 +31,9 @@ import java.nio.ByteBuffer;
 import java.util.List;
 
 /**
- * Clean from-scratch Dynamic Light scanner:
- * Scans the configured N x N chunk window (default 4x4 chunks) around the player every 2 ticks
- * so placed/broken torches & lanterns update immediately with zero ghost light.
+ * Dynamic Light scanner updated for all Minecraft 1.21.1 light-emitting blocks
+ * (copper bulbs, trial spawners, vaults, froglights, sculk blocks, glow lichen, candles, etc.).
+ * Lava (and lava cauldrons) are intentionally excluded so lava ALWAYS uses normal vanilla lighting.
  */
 public final class DynamicLightScanner {
     public static final int MAX_LIGHTS = 24;
@@ -63,7 +64,6 @@ public final class DynamicLightScanner {
     private int tickCounter = 0;
 
     public void updateBlockLights(ClientLevel level, int playerChunkX, int playerChunkZ, Vec3 playerPos) {
-        // Rescan every 2 ticks (0.1s) so placing/breaking any torch or lantern updates immediately!
         if (++tickCounter % 2 != 0) {
             return;
         }
@@ -102,10 +102,14 @@ public final class DynamicLightScanner {
                             for (int lx = 0; lx < 16; lx++) {
                                 BlockState st = sec.getBlockState(lx, ly, lz);
                                 if (st.isAir()) continue;
+                                // Lava is ALWAYS treated as a vanilla light block even when Dynamic Light is enabled
+                                Block blk = st.getBlock();
+                                if (blk == Blocks.LAVA || blk == Blocks.LAVA_CAULDRON || st.getFluidState().is(FluidTags.LAVA)) {
+                                    continue;
+                                }
                                 int emit = st.getLightEmission();
                                 if (emit <= 2) continue;
                                 float wx = baseX + lx + 0.5f;
-                                // Slightly elevate floor torches so light rays clear the floor cleanly
                                 float wyf = wy + 0.72f;
                                 float wz = baseZ + lz + 0.5f;
                                 double dx = wx - playerPos.x;
@@ -132,7 +136,6 @@ public final class DynamicLightScanner {
             all.add(new LightSource(s.x, s.y, s.z, s.radius, s.r, s.g, s.b, dx * dx + dy * dy + dz * dz));
         }
 
-        // Dynamic light-emitting entities & held light items (torches, lanterns, lava buckets, blaze rods)
         int span = Math.max(2, VoxelRayConfig.CLIENT.dynamicLightChunkRadius.get());
         double maxEntDist = (span * 0.5 + 0.5) * 16.0;
         double maxEntDist2 = maxEntDist * maxEntDist;
@@ -200,16 +203,18 @@ public final class DynamicLightScanner {
     private static int getItemLightEmission(ItemStack stack, float[] rgb) {
         if (stack.isEmpty()) return 0;
         Item item = stack.getItem();
-        if (item == Items.LAVA_BUCKET || item == Items.BLAZE_ROD || item == Items.BLAZE_POWDER) {
+        if (item == Items.BLAZE_ROD || item == Items.BLAZE_POWDER) {
             rgb[0] = 1.0f; rgb[1] = 0.50f; rgb[2] = 0.15f;
             return 14;
         }
-        if (item == Items.GLOW_INK_SAC || item == Items.PRISMARINE_CRYSTALS) {
+        if (item == Items.GLOW_INK_SAC || item == Items.PRISMARINE_CRYSTALS || item == Items.GLOW_BERRIES) {
             rgb[0] = 0.35f; rgb[1] = 0.95f; rgb[2] = 1.0f;
             return 9;
         }
         if (item instanceof BlockItem bi) {
-            BlockState st = bi.getBlock().defaultBlockState();
+            Block b = bi.getBlock();
+            if (b == Blocks.LAVA || b == Blocks.LAVA_CAULDRON) return 0;
+            BlockState st = b.defaultBlockState();
             int emit = st.getLightEmission();
             if (emit > 2) {
                 classifyBlockColor(st, rgb);
@@ -224,16 +229,43 @@ public final class DynamicLightScanner {
         String path = BuiltInRegistries.BLOCK.getKey(b).getPath();
         if (path.contains("soul")) {
             rgb[0] = 0.22f; rgb[1] = 0.88f; rgb[2] = 1.0f;
+        } else if (path.contains("trial_spawner") || path.contains("vault")) {
+            if (state.toString().contains("ominous=true")) {
+                rgb[0] = 0.22f; rgb[1] = 0.90f; rgb[2] = 0.96f;
+            } else {
+                rgb[0] = 1.0f; rgb[1] = 0.56f; rgb[2] = 0.18f;
+            }
+        } else if (path.contains("copper_bulb")) {
+            if (path.contains("oxidized")) {
+                rgb[0] = 0.62f; rgb[1] = 0.92f; rgb[2] = 0.78f;
+            } else if (path.contains("weathered")) {
+                rgb[0] = 0.82f; rgb[1] = 0.84f; rgb[2] = 0.56f;
+            } else {
+                rgb[0] = 1.0f; rgb[1] = 0.68f; rgb[2] = 0.30f;
+            }
+        } else if (path.contains("sculk")) {
+            rgb[0] = 0.14f; rgb[1] = 0.78f; rgb[2] = 0.86f;
         } else if (path.contains("sea_lantern") || path.contains("conduit") || path.contains("prismarine")) {
             rgb[0] = 0.50f; rgb[1] = 0.94f; rgb[2] = 1.0f;
+        } else if (path.contains("beacon")) {
+            rgb[0] = 0.84f; rgb[1] = 0.96f; rgb[2] = 1.0f;
         } else if (path.contains("redstone")) {
             rgb[0] = 1.0f; rgb[1] = 0.22f; rgb[2] = 0.16f;
-        } else if (path.contains("amethyst") || path.contains("crying_obsidian") || path.contains("portal") || path.contains("end_rod")) {
-            rgb[0] = 0.85f; rgb[1] = 0.54f; rgb[2] = 1.0f;
-        } else if (path.contains("verdant_froglight") || path.contains("glow_lichen")) {
+        } else if (path.contains("pearlescent_froglight")) {
+            rgb[0] = 0.96f; rgb[1] = 0.72f; rgb[2] = 1.0f;
+        } else if (path.contains("ochre_froglight")) {
+            rgb[0] = 1.0f; rgb[1] = 0.88f; rgb[2] = 0.45f;
+        } else if (path.contains("verdant_froglight") || path.contains("glow_lichen") || path.contains("sea_pickle")) {
             rgb[0] = 0.52f; rgb[1] = 1.0f; rgb[2] = 0.62f;
-        } else if (b == Blocks.LAVA || path.contains("magma") || path.contains("campfire") || path.contains("fire")) {
-            rgb[0] = 1.0f; rgb[1] = 0.46f; rgb[2] = 0.12f;
+        } else if (path.contains("end_rod")) {
+            rgb[0] = 0.96f; rgb[1] = 0.94f; rgb[2] = 1.0f;
+        } else if (path.contains("amethyst") || path.contains("crying_obsidian") || path.contains("portal")
+                || path.contains("respawn_anchor") || path.contains("enchanting") || path.contains("ender_chest")) {
+            rgb[0] = 0.82f; rgb[1] = 0.46f; rgb[2] = 1.0f;
+        } else if (path.contains("cave_vines") || path.contains("candle")) {
+            rgb[0] = 1.0f; rgb[1] = 0.80f; rgb[2] = 0.36f;
+        } else if (path.contains("shroomlight") || path.contains("magma") || path.contains("campfire") || path.contains("fire")) {
+            rgb[0] = 1.0f; rgb[1] = 0.52f; rgb[2] = 0.18f;
         } else {
             rgb[0] = 1.0f; rgb[1] = 0.72f; rgb[2] = 0.34f;
         }
