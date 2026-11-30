@@ -31,12 +31,12 @@ import java.nio.ByteOrder;
  * Zero-cost fast paths: tracks hasStillWater and hasMetallicBlocks independently so GPU passes skip when none exist.
  */
 public final class WaterReflectionGridBuilder {
-    public static final int SIZE_X = 96;
+    public static final int SIZE_X = 64;
     public static final int SIZE_Y = 32;
-    public static final int SIZE_Z = 96;
+    public static final int SIZE_Z = 64;
     public static final int TEX_WIDTH = 2048;
-    private static final int TOTAL_BLOCKS = SIZE_X * SIZE_Y * SIZE_Z; // 294912
-    private static final int TEX_HEIGHT = (TOTAL_BLOCKS + TEX_WIDTH - 1) / TEX_WIDTH; // 144 rows
+    private static final int TOTAL_BLOCKS = SIZE_X * SIZE_Y * SIZE_Z; // 131072
+    private static final int TEX_HEIGHT = (TOTAL_BLOCKS + TEX_WIDTH - 1) / TEX_WIDTH; // 64 rows
 
     private final int[] packedGrid = new int[TOTAL_BLOCKS];
     private int minX = Integer.MIN_VALUE;
@@ -54,16 +54,23 @@ public final class WaterReflectionGridBuilder {
         dirty = true;
     }
 
-    public void update(ClientLevel level, int playerBlockX, int playerBlockY, int playerBlockZ) {
-        int targetMinX = playerBlockX - (SIZE_X / 2);
+    public void update(ClientLevel level, int playerBlockX, int playerBlockY, int playerBlockZ, double lookX, double lookZ) {
+        // Shift the 4x4 chunk (64x64 block) square forward in front of the player's look direction (~4 chunks ahead!)
+        double lenXZ = Math.hypot(lookX, lookZ);
+        double fx = (lenXZ > 1e-4) ? (lookX / lenXZ) : 0.0;
+        double fz = (lenXZ > 1e-4) ? (lookZ / lenXZ) : 1.0;
+        int centerX = playerBlockX + (int) Math.round(fx * 26.0);
+        int centerZ = playerBlockZ + (int) Math.round(fz * 26.0);
+
+        int targetMinX = centerX - (SIZE_X / 2);
         int targetMinY = playerBlockY - (SIZE_Y / 2) + 4;
-        int targetMinZ = playerBlockZ - (SIZE_Z / 2);
+        int targetMinZ = centerZ - (SIZE_Z / 2);
 
-        boolean moved = Math.abs(targetMinX - minX) >= 6
+        boolean moved = Math.abs(targetMinX - minX) >= 4
                 || Math.abs(targetMinY - minY) >= 3
-                || Math.abs(targetMinZ - minZ) >= 6;
+                || Math.abs(targetMinZ - minZ) >= 4;
 
-        if (!moved && !dirty && (++tickCounter % 8 != 0)) {
+        if (!moved && !dirty && (++tickCounter % 6 != 0)) {
             return;
         }
 

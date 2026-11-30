@@ -897,10 +897,10 @@ public final class VoxelRayShaderProgram {
 
             vec4 fetchWaterGrid(ivec3 worldBlock) {
                 ivec3 rel = worldBlock - u_WaterMin;
-                if (rel.x < 0 || rel.x >= 96 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 96) {
+                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
                     return vec4(0.0);
                 }
-                int idx = (rel.y * 96 + rel.z) * 96 + rel.x;
+                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
                 return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
             }
 
@@ -938,9 +938,10 @@ public final class VoxelRayShaderProgram {
                     return;
                 }
 
-                // Locate still water at the surface OR above a submerged seabed (up to 8 blocks deep)
-                ivec3 blkA = ivec3(floor(worldPos + viewDir * 0.05));
-                ivec3 blkB = ivec3(floor(worldPos - viewDir * 0.05));
+                // Robust still-water detection (handles shallow grazing angles & depth quantization at distance!)
+                float stepEps = clamp(0.05 + camDist * 0.004, 0.05, 0.35);
+                ivec3 blkA = ivec3(floor(worldPos + viewDir * stepEps));
+                ivec3 blkB = ivec3(floor(worldPos - viewDir * stepEps));
                 ivec3 waterBlk = blkA;
                 bool onStillWater = isStillWaterCell(blkA);
                 if (!onStillWater && isStillWaterCell(blkB)) {
@@ -949,12 +950,17 @@ public final class VoxelRayShaderProgram {
                 }
                 if (!onStillWater) {
                     ivec3 baseBlk = ivec3(floor(worldPos));
-                    for (int dy = 1; dy <= 8; dy++) {
-                        ivec3 cand = baseBlk + ivec3(0, dy, 0);
-                        if (isStillWaterCell(cand)) {
-                            onStillWater = true;
-                            waterBlk = cand;
-                            break;
+                    if (isStillWaterCell(baseBlk + ivec3(0, -1, 0))) {
+                        onStillWater = true;
+                        waterBlk = baseBlk + ivec3(0, -1, 0);
+                    } else {
+                        for (int dy = 1; dy <= 10; dy++) {
+                            ivec3 cand = baseBlk + ivec3(0, dy, 0);
+                            if (isStillWaterCell(cand)) {
+                                onStillWater = true;
+                                waterBlk = cand;
+                                break;
+                            }
                         }
                     }
                 }
@@ -963,8 +969,8 @@ public final class VoxelRayShaderProgram {
                     return;
                 }
 
-                // Climb to the true top water surface block (fixes deep lakes breaking into horizontal strips!)
-                for (int up = 0; up < 8; up++) {
+                // Climb to the true top water surface block
+                for (int up = 0; up < 10; up++) {
                     if (isStillWaterCell(waterBlk + ivec3(0, 1, 0))) {
                         waterBlk.y += 1;
                     } else {
@@ -978,48 +984,57 @@ public final class VoxelRayShaderProgram {
                 float surfDist = camDist;
                 if (u_CameraPos.y > surfY + 0.02) {
                     float tPlane = (surfY - u_CameraPos.y) / viewDir.y;
-                    if (tPlane > 0.05 && tPlane <= camDist + 1.5) {
+                    if (tPlane > 0.05 && tPlane <= camDist + 4.0) {
                         vec3 planeHit = u_CameraPos + viewDir * tPlane;
-                        ivec3 planeBlk = ivec3(floor(planeHit.x), waterBlk.y, floor(planeHit.z));
-                        if (isStillWaterCell(planeBlk)) {
+                        ivec3 pBlk = ivec3(floor(planeHit.x), waterBlk.y, floor(planeHit.z));
+                        if (isStillWaterCell(pBlk)
+                                || isStillWaterCell(pBlk + ivec3(1, 0, 0))
+                                || isStillWaterCell(pBlk + ivec3(-1, 0, 0))
+                                || isStillWaterCell(pBlk + ivec3(0, 0, 1))
+                                || isStillWaterCell(pBlk + ivec3(0, 0, -1))) {
                             surfPos = planeHit;
                             surfDist = tPlane;
                         }
                     }
                 }
 
-                // Smooth fade near the 96x96 water grid edge (+-48 blocks) so reflections never cut into a hard strip
-                vec2 gridCenter = vec2(u_WaterMin.xz) + vec2(48.0);
-                vec2 edgeDist = vec2(47.0) - abs(surfPos.xz - gridCenter);
-                float gridFade = clamp(min(edgeDist.x, edgeDist.y) / 9.0, 0.0, 1.0);
+                // Clean 4x4 chunk (64x64 block) square coverage in front of the player with soft 3-block outer border
+                vec2 gridCenter = vec2(u_WaterMin.xz) + vec2(32.0);
+                vec2 edgeDist = vec2(31.5) - abs(surfPos.xz - gridCenter);
+                float gridFade = clamp(min(edgeDist.x, edgeDist.y) / 3.0, 0.0, 1.0);
                 if (gridFade <= 0.005) {
                     outRefl = vec4(0.0);
                     return;
                 }
 
-                // Bounce camera ray off still water plane (smooth distance-damped wave normal when Fancy Water is ON)
+                // Bounce camera ray off water plane (visibly wavey multi-layer ripples when Fancy Water is ON!)
                 vec3 wNormal = vec3(0.0, 1.0, 0.0);
+                float waveCrest = 0.0;
                 if (u_EnableFancyWater == 1) {
-                    float nearFade = smoothstep(38.0, 4.0, surfDist);
-                    float w1 = sin(surfPos.x * 0.75 + u_TimeSec * 1.15) * cos(surfPos.z * 0.65 - u_TimeSec * 0.90);
-                    float w2 = sin((surfPos.x - surfPos.z) * 0.45 + u_TimeSec * 0.70);
-                    wNormal = normalize(vec3((w1 * 0.014 + w2 * 0.008) * nearFade, 1.0, (w1 * 0.012 - w2 * 0.008) * nearFade));
+                    float nearFade = smoothstep(56.0, 4.0, surfDist);
+                    float w1 = sin(surfPos.x * 1.15 + u_TimeSec * 1.75) * cos(surfPos.z * 0.95 - u_TimeSec * 1.35);
+                    float w2 = sin((surfPos.x * 0.72 - surfPos.z * 0.88) + u_TimeSec * 1.25);
+                    float w3 = cos((surfPos.x * 1.85 + surfPos.z * 1.55) - u_TimeSec * 2.15);
+                    float wx = (w1 * 0.036 + w2 * 0.022 + w3 * 0.012) * nearFade;
+                    float wz = (w1 * 0.032 - w2 * 0.024 + w3 * 0.012) * nearFade;
+                    wNormal = normalize(vec3(wx, 1.0, wz));
+                    waveCrest = clamp((w1 * 0.5 + w3 * 0.5) * 0.5 + 0.5, 0.0, 1.0) * nearFade;
                 }
                 vec3 reflDir = normalize(reflect(viewDir, wNormal));
-                if (reflDir.y < 0.02) {
-                    reflDir = normalize(vec3(reflDir.x, 0.02, reflDir.z));
+                if (reflDir.y < 0.015) {
+                    reflDir = normalize(vec3(reflDir.x, 0.015, reflDir.z));
                 }
                 vec3 rPos = vec3(surfPos.x, float(waterBlk.y) + 1.02, surfPos.z);
 
-                // Reflected sky gradient + soft sun shimmer (plus crisp water glint when Fancy Water is ON)
+                // Reflected sky gradient + soft sun shimmer + wave crest glint
                 float skyT = pow(clamp(reflDir.y, 0.0, 1.0), 0.55);
                 vec3 reflCol = mix(u_SkyFogColor, u_SkyZenithColor, skyT);
                 float sunDot = max(dot(reflDir, normalize(u_SunDir)), 0.0);
-                float sunSpec = pow(sunDot, 28.0) * u_DayFactor;
-                reflCol += vec3(1.0, 0.94, 0.78) * (sunSpec * 0.45);
+                float sunSpec = pow(sunDot, 26.0) * u_DayFactor;
+                reflCol += vec3(1.0, 0.94, 0.78) * (sunSpec * 0.48);
                 if (u_EnableFancyWater == 1) {
-                    float glint = pow(sunDot, 96.0) * u_DayFactor * smoothstep(42.0, 5.0, surfDist);
-                    reflCol += vec3(1.0, 0.97, 0.88) * (glint * 0.65);
+                    float glint = pow(sunDot, 72.0) * u_DayFactor * smoothstep(54.0, 4.0, surfDist);
+                    reflCol += vec3(1.0, 0.97, 0.88) * (glint * (0.65 + 0.45 * waveCrest));
                 }
 
                 // March bounced ray through 64-tree voxelized chunks to reflect forests, hills & structures
@@ -1115,7 +1130,7 @@ public final class VoxelRayShaderProgram {
                     vec3 waterTint = mix(vec3(0.06, 0.24, 0.34), vec3(0.10, 0.34, 0.44), u_DayFactor);
                     reflCol = mix(reflCol, mix(reflCol, waterTint, 0.24), ndotv * 0.65);
                 }
-                float fresnel = mix(0.20, 0.45, pow(1.0 - ndotv, 2.3)) * gridFade;
+                float fresnel = mix(0.32, 0.58, pow(1.0 - ndotv, 2.2)) * gridFade;
                 outRefl = vec4(clamp(reflCol, 0.0, 1.0), fresnel);
             }
             """;
@@ -1217,10 +1232,10 @@ public final class VoxelRayShaderProgram {
 
             vec4 fetchGrid(ivec3 worldBlock) {
                 ivec3 rel = worldBlock - u_WaterMin;
-                if (rel.x < 0 || rel.x >= 96 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 96) {
+                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
                     return vec4(0.0);
                 }
-                int idx = (rel.y * 96 + rel.z) * 96 + rel.x;
+                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
                 return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
             }
 
@@ -1527,31 +1542,36 @@ public final class VoxelRayShaderProgram {
                         litMask = min(litMask, 1.0 - ao);
                     }
 
-                    // v1.3: Near-Shadow Gradient Maker (smoothly fades lit pixels into nearby dark shadow edges over N pixels)
-                    if (u_EnableShadowGradient == 1 && u_DayFactor > 0.05 && litMask > 0.35 && u_ShadowGradPixels >= 1.0) {
+                    // v1.3.1: Lighter, smoother Near-Shadow Gradient Maker (gentle penumbra on the lit side)
+                    if (u_EnableShadowGradient == 1 && u_DayFactor > 0.05 && litMask > 0.45 && u_ShadowGradPixels >= 1.0) {
                         float zNdc = centerMask.b * 2.0 - 1.0;
                         float linDist = (2.0 * 0.05 * u_FarPlane) / max(u_FarPlane + 0.05 - zNdc * (u_FarPlane - 0.05), 1e-4);
                         if (linDist < u_ShadowGradBlocks) {
-                            float rangeFade = 1.0 - smoothstep(u_ShadowGradBlocks * 0.72, u_ShadowGradBlocks, linDist);
+                            float rangeFade = 1.0 - smoothstep(u_ShadowGradBlocks * 0.65, u_ShadowGradBlocks, linDist);
                             vec2 gDirs[8] = vec2[8](
                                 vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
                                 vec2( 0.7071,  0.7071), vec2(-0.7071,  0.7071), vec2( 0.7071, -0.7071), vec2(-0.7071, -0.7071)
                             );
-                            float minNormDist = 1.0;
-                            for (int ring = 1; ring <= 3; ring++) {
-                                float frac = float(ring) * (1.0 / 3.0);
+                            float weightedHits = 0.0;
+                            float totalW = 0.0;
+                            for (int ring = 1; ring <= 4; ring++) {
+                                float frac = float(ring) * 0.25;
                                 float pxR = u_ShadowGradPixels * frac;
+                                float rw = 1.0 - frac * 0.72;
                                 for (int d = 0; d < 8; d++) {
                                     vec2 guv = clamp(vUv + gDirs[d] * (u_ScreenTexelSize * pxR), vec2(0.001), vec2(0.999));
                                     vec4 gm = texture(u_ShadowMask, guv);
-                                    if (gm.g > 0.5 && gm.r < 0.45 && abs(centerMask.b - gm.b) < 0.012) {
-                                        minNormDist = min(minNormDist, frac);
+                                    if (gm.g > 0.5 && abs(centerMask.b - gm.b) < 0.008) {
+                                        totalW += rw;
+                                        if (gm.r < 0.45) {
+                                            weightedHits += rw;
+                                        }
                                     }
                                 }
                             }
-                            if (minNormDist < 1.0) {
-                                float gradFactor = smoothstep(0.0, 1.0, minNormDist);
-                                litMask = mix(litMask, min(litMask, gradFactor), rangeFade);
+                            if (totalW > 0.001 && weightedHits > 0.0) {
+                                float penumbra = clamp((weightedHits / totalW) * 1.15, 0.0, 0.55);
+                                litMask = mix(litMask, litMask * (1.0 - penumbra), rangeFade * 0.65);
                             }
                         }
                     }
@@ -1636,25 +1656,23 @@ public final class VoxelRayShaderProgram {
                         color += (color * 0.42 + vec3(0.035)) * dynLight * (sunInViewDim * pixelSunDim);
                     }
 
-                    // v1.3: Configurable-res calm voxel-bounced reflections on still water (slightly higher opacity)
-                    if (u_EnableWaterReflect == 1) {
-                        vec4 wRefl = texture(u_WaterReflectTex, vUv);
-                        if (wRefl.a > 0.005) {
-                            color = mix(color, wRefl.rgb, clamp(wRefl.a, 0.0, 0.48));
-                        }
-                    }
-
-                    // v1.3: Metallic / glossy light-source reflection blobs (sun & nearby lights)
-                    if (u_EnableMetalReflect == 1) {
-                        vec3 mRefl = texture(u_MetalReflectTex, vUv).rgb;
-                        color += mRefl;
-                    }
-
                     // Fancy: Rain wetness specular sheen on upward-facing ground surfaces
                     if (u_EnableWetSheen == 1 && u_RainLevel > 0.05) {
                         float sheen = centerMask.a * u_RainLevel * 0.16 * (1.0 - smoothstep(0.85, 0.99, centerMask.b));
                         color = mix(color, u_DynamicHazeColor * 1.15, sheen);
                     }
+                }
+
+                // v1.3.1: Water & Metallic reflections applied OUTSIDE shadow fog gate so reflections IGNORE fog!
+                if (u_EnableWaterReflect == 1) {
+                    vec4 wRefl = texture(u_WaterReflectTex, vUv);
+                    if (wRefl.a > 0.005) {
+                        color = mix(color, wRefl.rgb, clamp(wRefl.a, 0.0, 0.62));
+                    }
+                }
+                if (u_EnableMetalReflect == 1) {
+                    vec3 mRefl = texture(u_MetalReflectTex, vUv).rgb;
+                    color += mRefl;
                 }
 
                 // Fancy: Volumetric screen-space sun shafts (God Rays)

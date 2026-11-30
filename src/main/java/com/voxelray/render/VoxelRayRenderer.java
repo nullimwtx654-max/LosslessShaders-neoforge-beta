@@ -126,7 +126,8 @@ public final class VoxelRayRenderer {
             COLORED_GLASS_BUILDER.update(level, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
         }
         if (VoxelRayConfig.CLIENT.enableWaterReflections.get() || VoxelRayConfig.CLIENT.enableMetallicReflections.get()) {
-            WATER_REFLECT_BUILDER.update(level, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
+            Vec3 look = mc.player.getLookAngle();
+            WATER_REFLECT_BUILDER.update(level, mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ(), look.x, look.z);
         }
     }
 

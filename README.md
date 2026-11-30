@@ -4,22 +4,21 @@ Beta builds of Lossless Shaders: standalone native 1/9th-resolution, 64-tree ray
 
 This repo holds the **beta** line. For the stable build use the main `LosslessShaders-neoforge` repo.
 
-Current beta version: **1.3.0** — realistic metal reflections, Lightning Rod glow, and a held-item shadow that follows the first-person pose.
+Current beta version: **1.3.2** — neutral "Feels Like" presets and cleaner water/metal reflections.
 
-## What's new in 1.3
+## What's new in 1.3.2
 
-- **Metal Reflections** (beta): iron/gold/copper/netherite blocks reflect sky, sun, terrain color and highlights, gated by a `metalReflectivity` slider (default 35%)
-- **Lightning Rods** are dynamic-light emitters when powered, with a faint electric-blue glow on the rod
-- Held-item shadow now follows the first-person walk-bob and swing, and uses the real vanilla held-item model via an item-output framebuffer
-- Water reflections sample half-res 8×8 grid at 384×192; ray origin pulled toward the camera with a 6-step open-water search
-- Dynamic lights gained a per-source occlusion check (no more torches glowing through walls) and a 0.15 minimum-distance fade
-- Config/UI: new Metal Reflectivity slider, Fancy Water tooltip, 1.3 labels
+- Presets renamed to **Feels Like**: Original / Realish / Hazy Horror / Lively / Not So Cinematic / Dreamy
+- Dynamic-light brightness is now driven by `sunlitBrightness` and the sun tint by `colorTemp` from the Feel page, so presets affect torch light too
+- Water reflections rescan every 4 ticks with a 6×6 sub-grid, fade with distance from the player, and skip the underside of the surface
+- Metal reflections use a fixed 256×128 buffer, gate per-pixel on `metalReflectivity`, and only tint strongly reflective metals
+- Ripple normal strength and reflection strength retuned down for a calmer look
 
 ## Install
 
 1. Install **NeoForge 21.1.248** for Minecraft **1.21.1**.
 2. (Optional but recommended) Install **Sodium** for 1.21.1.
-3. Put the **Lossless Shaders 1.3** JAR in your `mods` folder.
+3. Put the **Lossless Shaders 1.3.2** JAR in your `mods` folder.
 4. Launch and tune in **Options → Lossless Shaders**.
 
 ## Build from source

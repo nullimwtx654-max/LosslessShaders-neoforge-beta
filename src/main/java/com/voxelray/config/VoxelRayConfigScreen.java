@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Polished dark-glass 6-tab settings screen for Lossless Shaders v1.3:
+ * Polished dark-glass 6-tab settings screen for Lossless Shaders v1.3.2:
  * Main | Reflect | Fancy | Feel | Exp! | Debug
  * Includes both native hover tooltips and a touch-friendly live description card at the bottom.
  */
@@ -33,7 +33,7 @@ public final class VoxelRayConfigScreen extends Screen {
     private String lastTappedDesc = null;
 
     public VoxelRayConfigScreen(Screen parent) {
-        super(Component.literal("Lossless Shaders v1.3"));
+        super(Component.literal("Lossless Shaders v1.3.2"));
         this.parent = parent;
     }
 
@@ -273,7 +273,7 @@ public final class VoxelRayConfigScreen extends Screen {
                     "Enhances still water with smooth low-frequency animated ripples (calm in the distance), sun glints, and richer color.");
             y += step;
 
-            List<Integer> resVals = List.of(128, 256, 384, 512, 640);
+            List<Integer> resVals = List.of(128, 192, 288, 384, 512, 640);
             addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + "x" + (val / 2)))
                     .withValues(resVals)
                     .withInitialValue(nearest(resVals, VoxelRayConfig.CLIENT.waterReflectResolution.get()))
@@ -283,7 +283,7 @@ public final class VoxelRayConfigScreen extends Screen {
                                 VoxelRayConfig.CLIENT.waterReflectResolution.set(val);
                                 lastTappedDesc = "Water reflection buffer resolution set to " + val + "x" + (val / 2) + ".";
                             }),
-                    "Resolution of the water reflection ray grid (128x64 fastest up to 640x320 sharpest; default 384x192).");
+                    "Resolution of the water reflection ray grid (128x64 fastest up to 640x320 sharpest; default 288x144).");
 
             List<Integer> rStepVals = List.of(24, 36, 48, 64, 80, 96);
             addDescribed(CycleButton.<Integer>builder(val -> Component.literal(val + " steps"))
@@ -721,7 +721,7 @@ public final class VoxelRayConfigScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
 
         // Header title
-        graphics.drawCenteredString(this.font, "\u00A7b\u00A7lLossless Shaders \u00A77v1.3", centerX, 12, 0xFFFFFF);
+        graphics.drawCenteredString(this.font, "\u00A7b\u00A7lLossless Shaders \u00A77v1.3.2", centerX, 12, 0xFFFFFF);
 
         // Find hovered or focused widget description (works on both mouse hover & Android touch tap!)
         String activeDesc = null;

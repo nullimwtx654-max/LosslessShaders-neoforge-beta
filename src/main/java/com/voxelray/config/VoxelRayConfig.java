@@ -363,8 +363,8 @@ public final class VoxelRayConfig {
                     .comment("Compute sunlight/shadow lighting on non-sky blocks inside water reflections.")
                     .define("enableReflectedLighting", true);
             waterReflectResolution = builder
-                    .comment("Horizontal width of the water reflection ray grid (height is half; 128 to 640, default 384).")
-                    .defineInRange("waterReflectResolution", 384, 128, 640);
+                    .comment("Horizontal width of the water reflection ray grid (height is half; 128 to 640, default 288 = 288x144).")
+                    .defineInRange("waterReflectResolution", 288, 128, 640);
             waterReflectSteps = builder
                     .comment("Maximum voxel steps marched by each water reflection ray (24 to 96, default 48).")
                     .defineInRange("waterReflectSteps", 48, 24, 96);
@@ -378,8 +378,8 @@ public final class VoxelRayConfig {
                     .comment("Chunk radius around the player where the Shadow Gradient Maker is active (1 to 8 chunks, default 4).")
                     .defineInRange("shadowGradientChunks", 4, 1, 8);
             shadowGradientPixels = builder
-                    .comment("Number of screen pixels on the lit side over which light gradually fades into a dark shadow (4 to 24 px, default 12).")
-                    .defineInRange("shadowGradientPixels", 12, 4, 24);
+                    .comment("Number of screen pixels on the lit side over which light gradually fades into a dark shadow (4 to 24 px, default 8).")
+                    .defineInRange("shadowGradientPixels", 8, 4, 24);
             enableSmallShadowSoften = builder
                     .comment("Very small shadows covering only 1 to 14 rays are rendered half as dark.")
                     .define("enableSmallShadowSoften", true);
