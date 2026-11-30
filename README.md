@@ -4,21 +4,21 @@ Beta builds of Lossless Shaders: standalone native 1/9th-resolution, 64-tree ray
 
 This repo holds the **beta** line. For the stable build use the main `LosslessShaders-neoforge` repo.
 
-Current beta version: **1.3.2** — neutral "Feels Like" presets and cleaner water/metal reflections.
+Current beta version: **1.3.3** — large open-water reflections and a single "Water Reflect" control.
 
-## What's new in 1.3.2
+## What's new in 1.3.3
 
-- Presets renamed to **Feels Like**: Original / Realish / Hazy Horror / Lively / Not So Cinematic / Dreamy
-- Dynamic-light brightness is now driven by `sunlitBrightness` and the sun tint by `colorTemp` from the Feel page, so presets affect torch light too
-- Water reflections rescan every 4 ticks with a 6×6 sub-grid, fade with distance from the player, and skip the underside of the surface
-- Metal reflections use a fixed 256×128 buffer, gate per-pixel on `metalReflectivity`, and only tint strongly reflective metals
-- Ripple normal strength and reflection strength retuned down for a calmer look
+- Water reflection grid widened to **128×128** blocks (8×8 chunks) with a 12-block central hole and a 20-block edge fade, so open water reflects the sky properly
+- Water grid only re-centers after a 24-block move; still refreshes on a 6-tick cadence
+- Reflection ray now starts from the camera and steps 0.55 blocks up to 160 steps, with a 10-step open-water clearance search
+- Fancy Water and Water Reflect merged into one **Water Reflect** toggle (off in Potato, on elsewhere); `enableFancyWater` removed
+- Settings screen rebuilt with a shared `toggle()`/`slider()` helper, non-blocking preset chips, and a hover-tooltip card in the Feel tab
 
 ## Install
 
 1. Install **NeoForge 21.1.248** for Minecraft **1.21.1**.
 2. (Optional but recommended) Install **Sodium** for 1.21.1.
-3. Put the **Lossless Shaders 1.3.2** JAR in your `mods` folder.
+3. Put the **Lossless Shaders 1.3.3** JAR in your `mods` folder.
 4. Launch and tune in **Options → Lossless Shaders**.
 
 ## Build from source

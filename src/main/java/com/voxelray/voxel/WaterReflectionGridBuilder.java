@@ -1,5 +1,6 @@
 package com.voxelray.voxel;
 
+import com.voxelray.config.VoxelRayConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -21,24 +22,21 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Scans a 96x32x96 block window around the player for:
- *  - Still (non-moving) water source blocks -> encoded with A = 128 (0.50)
- *  - Metallic / glossy reflector blocks (iron, gold, copper, diamond, emerald, netherite, quartz, amethyst, etc.)
- *    -> encoded with RGB albedo + A = 192 (0.75)
- *  - Solid/foliage reflector blocks (forests, terrain, structures, lava) -> encoded with rich RGB albedo + A = 255 (1.0)
- *  - Air & moving/flowing water -> encoded with 0 (A = 0.0)
- *
- * Zero-cost fast paths: tracks hasStillWater and hasMetallicBlocks independently so GPU passes skip when none exist.
+ * Scans a configurable N x N chunk square (4x4 = 64, 6x6 = 96, or 8x8 = 128 blocks, height = 48 blocks)
+ * shifted forward in front of the player's look direction for:
+ *  - Still (non-moving) water source blocks -> A = 128 (0.50)
+ *  - Metallic / glossy reflector blocks -> RGB + A = 192 (0.75)
+ *  - Solid / foliage / lava reflector blocks -> RGB + A = 255 (1.00)
  */
 public final class WaterReflectionGridBuilder {
-    public static final int SIZE_X = 64;
-    public static final int SIZE_Y = 32;
-    public static final int SIZE_Z = 64;
+    public static final int SIZE_Y = 48;
     public static final int TEX_WIDTH = 2048;
-    private static final int TOTAL_BLOCKS = SIZE_X * SIZE_Y * SIZE_Z; // 131072
-    private static final int TEX_HEIGHT = (TOTAL_BLOCKS + TEX_WIDTH - 1) / TEX_WIDTH; // 64 rows
 
-    private final int[] packedGrid = new int[TOTAL_BLOCKS];
+    private int sizeXZ = 64;
+    private int totalBlocks = 64 * SIZE_Y * 64;
+    private int texHeight = (totalBlocks + TEX_WIDTH - 1) / TEX_WIDTH;
+    private int[] packedGrid = new int[totalBlocks];
+
     private int minX = Integer.MIN_VALUE;
     private int minY = Integer.MIN_VALUE;
     private int minZ = Integer.MIN_VALUE;
@@ -46,7 +44,7 @@ public final class WaterReflectionGridBuilder {
     private boolean hasMetallicBlocks = false;
 
     private int glTextureId = 0;
-    private boolean allocated = false;
+    private int allocatedTexHeight = -1;
     private boolean dirty = true;
     private int tickCounter = 0;
 
@@ -54,23 +52,41 @@ public final class WaterReflectionGridBuilder {
         dirty = true;
     }
 
+    private void ensureGridSize(int chunks) {
+        int clamped = Math.max(4, Math.min(8, chunks));
+        int targetSize = clamped * 16;
+        if (targetSize != sizeXZ) {
+            sizeXZ = targetSize;
+            totalBlocks = sizeXZ * SIZE_Y * sizeXZ;
+            texHeight = (totalBlocks + TEX_WIDTH - 1) / TEX_WIDTH;
+            packedGrid = new int[totalBlocks];
+            minX = minY = minZ = Integer.MIN_VALUE;
+            dirty = true;
+        }
+    }
+
     public void update(ClientLevel level, int playerBlockX, int playerBlockY, int playerBlockZ, double lookX, double lookZ) {
-        // Shift the 4x4 chunk (64x64 block) square forward in front of the player's look direction (~4 chunks ahead!)
+        ensureGridSize(VoxelRayConfig.CLIENT.waterReflectChunks.get());
+
+        // Shift the N x N chunk square forward in front of the player's look direction
         double lenXZ = Math.hypot(lookX, lookZ);
         double fx = (lenXZ > 1e-4) ? (lookX / lenXZ) : 0.0;
         double fz = (lenXZ > 1e-4) ? (lookZ / lenXZ) : 1.0;
-        int centerX = playerBlockX + (int) Math.round(fx * 26.0);
-        int centerZ = playerBlockZ + (int) Math.round(fz * 26.0);
+        double forwardShift = sizeXZ * 0.40;
+        int centerX = playerBlockX + (int) Math.round(fx * forwardShift);
+        int centerZ = playerBlockZ + (int) Math.round(fz * forwardShift);
 
-        int targetMinX = centerX - (SIZE_X / 2);
-        int targetMinY = playerBlockY - (SIZE_Y / 2) + 4;
-        int targetMinZ = centerZ - (SIZE_Z / 2);
+        int targetMinX = centerX - (sizeXZ / 2);
+        int targetMinY = playerBlockY - 12; // -12 below player up to +36 above so tall trees & cliffs reflect!
+        int targetMinZ = centerZ - (sizeXZ / 2);
 
-        boolean moved = Math.abs(targetMinX - minX) >= 4
-                || Math.abs(targetMinY - minY) >= 3
-                || Math.abs(targetMinZ - minZ) >= 4;
+        int moveThresh = (sizeXZ >= 128) ? 8 : ((sizeXZ >= 96) ? 6 : 4);
+        int tickMod = (sizeXZ >= 128) ? 10 : ((sizeXZ >= 96) ? 8 : 6);
+        boolean moved = Math.abs(targetMinX - minX) >= moveThresh
+                || Math.abs(targetMinY - minY) >= 4
+                || Math.abs(targetMinZ - minZ) >= moveThresh;
 
-        if (!moved && !dirty && (++tickCounter % 6 != 0)) {
+        if (!moved && !dirty && (++tickCounter % tickMod != 0)) {
             return;
         }
 
@@ -84,9 +100,9 @@ public final class WaterReflectionGridBuilder {
         int idx = 0;
         for (int dy = 0; dy < SIZE_Y; dy++) {
             int wy = minY + dy;
-            for (int dz = 0; dz < SIZE_Z; dz++) {
+            for (int dz = 0; dz < sizeXZ; dz++) {
                 int wz = minZ + dz;
-                for (int dx = 0; dx < SIZE_X; dx++) {
+                for (int dx = 0; dx < sizeXZ; dx++) {
                     pos.set(minX + dx, wy, wz);
                     BlockState state = level.getBlockState(pos);
                     int rgba = encodeBlock(state);
@@ -145,7 +161,6 @@ public final class WaterReflectionGridBuilder {
 
         FluidState fs = state.getFluidState();
         if (!fs.isEmpty()) {
-            // ONLY still (non-moving) water source blocks get water reflections!
             if (fs.is(FluidTags.WATER) && fs.isSource() && !state.canOcclude()) {
                 return (128 << 24);
             }
@@ -214,14 +229,14 @@ public final class WaterReflectionGridBuilder {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevT0);
             GL13.glActiveTexture(prevAct);
         }
-        if (!dirty && allocated) {
+        if (!dirty && allocatedTexHeight == texHeight) {
             return glTextureId;
         }
 
-        ByteBuffer buf = MemoryUtil.memAlloc(TEX_HEIGHT * TEX_WIDTH * 4);
+        ByteBuffer buf = MemoryUtil.memAlloc(texHeight * TEX_WIDTH * 4);
         buf.order(ByteOrder.LITTLE_ENDIAN);
         try {
-            for (int i = 0; i < TOTAL_BLOCKS; i++) {
+            for (int i = 0; i < totalBlocks; i++) {
                 buf.putInt(packedGrid[i]);
             }
             while (buf.hasRemaining()) {
@@ -245,13 +260,13 @@ public final class WaterReflectionGridBuilder {
                 GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
 
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, glTextureId);
-                if (!allocated) {
+                if (allocatedTexHeight != texHeight) {
                     GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8,
-                            TEX_WIDTH, TEX_HEIGHT, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
-                    allocated = true;
+                            TEX_WIDTH, texHeight, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+                    allocatedTexHeight = texHeight;
                 } else {
                     GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0,
-                            TEX_WIDTH, TEX_HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+                            TEX_WIDTH, texHeight, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
                 }
             } finally {
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex0);
@@ -272,6 +287,7 @@ public final class WaterReflectionGridBuilder {
     public int getMinX() { return minX; }
     public int getMinY() { return minY; }
     public int getMinZ() { return minZ; }
+    public int getSizeXZ() { return sizeXZ; }
     public boolean hasStillWater() { return hasStillWater && minX != Integer.MIN_VALUE; }
     public boolean hasMetallicBlocks() { return hasMetallicBlocks && minX != Integer.MIN_VALUE; }
 
@@ -280,7 +296,7 @@ public final class WaterReflectionGridBuilder {
             GL11.glDeleteTextures(glTextureId);
             glTextureId = 0;
         }
-        allocated = false;
+        allocatedTexHeight = -1;
         dirty = true;
         hasStillWater = false;
         hasMetallicBlocks = false;

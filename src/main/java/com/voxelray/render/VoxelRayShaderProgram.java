@@ -211,12 +211,14 @@ public final class VoxelRayShaderProgram {
                         outShadow = vec4(1.0, 0.0, clamp(depth, 0.0, 1.0), 0.0);
                         return;
                     }
-                    fogFade = 1.0 - smoothstep(u_FogDistanceBlocks * 0.62, u_FogDistanceBlocks * 0.96, camDist);
+                    fogFade = 1.0 - smoothstep(u_FogDistanceBlocks * 0.78, u_FogDistanceBlocks * 0.98, camDist);
                 }
                 // Detect thin non-block foliage (tall grass, ferns, vines, flowers) where depth jumps sharply
                 // across downscaled 2x2/3x3/4x4 blocks: ignore their noisy cross-quad normals so they don't
                 // cause false self-shadowing or blurry halos in jungles/forests.
-                float gradThreshold = 0.35 + camDist * 0.055;
+                // Tightened foliage/bush/leaf stability: detect diagonal cross-quads & cutout depth jumps cleanly,
+                // and snap solid faces to exact cardinal axes so grass, bushes, and leaves never flicker when turning!
+                float gradThreshold = 0.28 + camDist * 0.045;
                 bool isThinFoliage = (length(dpdx) > gradThreshold) || (length(dpdy) > gradThreshold);
                 vec3 normal = vec3(0.0, 1.0, 0.0);
                 if (!isThinFoliage) {
@@ -227,12 +229,19 @@ public final class VoxelRayShaderProgram {
                         if (dot(candN, -worldRel.xyz) < 0.0) {
                             candN = -candN;
                         }
-                        float maxAxis = max(abs(candN.x), max(abs(candN.y), abs(candN.z)));
-                        if (maxAxis < 0.88) {
+                        vec3 an = abs(candN);
+                        float maxAxis = max(an.x, max(an.y, an.z));
+                        if (maxAxis < 0.94) {
                             isThinFoliage = true;
+                        } else if (an.x >= an.y && an.x >= an.z) {
+                            normal = vec3(sign(candN.x), 0.0, 0.0);
+                        } else if (an.y >= an.x && an.y >= an.z) {
+                            normal = vec3(0.0, sign(candN.y), 0.0);
                         } else {
-                            normal = candN;
+                            normal = vec3(0.0, 0.0, sign(candN.z));
                         }
+                    } else {
+                        isThinFoliage = true;
                     }
                 }
 
@@ -272,10 +281,13 @@ public final class VoxelRayShaderProgram {
                     float distBias = 0.06 + camDist * 0.002;
                     ivec3 startCell = selfBlock;
                     vec3 origRayPos = worldPos + normal * 0.025 + dir * 0.015;
-                    // For glass / colored transparent blocks, trace from block center toward sun so ALL sides are lit when sunlit!
+                    // For glass OR thin foliage/bushes/cutout leaves, trace cleanly from block center pushed toward the sun
+                    // so grass/bushes/leaves NEVER self-shadow or flicker at grazing angles while still catching tree/cliff shadows!
                     vec3 rayPos = isSelfGlass
                         ? (vec3(selfBlock) + vec3(0.5) + dir * 0.65)
-                        : (worldPos + normal * distBias + dir * distBias);
+                        : (isThinFoliage
+                            ? (vec3(floor(worldPos)) + vec3(0.5) + dir * 0.85)
+                            : (worldPos + normal * distBias + dir * distBias));
                     ivec3 stepSign = ivec3(greaterThanEqual(dir, vec3(0.0))) * 2 - 1;
                     vec3 safeDir = mix(dir, vec3(stepSign) * 1e-5, lessThan(abs(dir), vec3(1e-5)));
                     vec3 invDir = 1.0 / safeDir;
@@ -822,6 +834,7 @@ public final class VoxelRayShaderProgram {
             uniform highp sampler2D u_VoxelTree;
             uniform highp sampler2D u_WaterGrid;
             uniform ivec3 u_WaterMin;
+            uniform int u_WaterGridSize;
             uniform mat4 u_InvProjView;
             uniform vec3 u_CameraPos;
             uniform vec3 u_SunDir;
@@ -897,10 +910,11 @@ public final class VoxelRayShaderProgram {
 
             vec4 fetchWaterGrid(ivec3 worldBlock) {
                 ivec3 rel = worldBlock - u_WaterMin;
-                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
+                int sz = u_WaterGridSize;
+                if (rel.x < 0 || rel.x >= sz || rel.y < 0 || rel.y >= 48 || rel.z < 0 || rel.z >= sz) {
                     return vec4(0.0);
                 }
-                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
+                int idx = (rel.y * sz + rel.z) * sz + rel.x;
                 return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
             }
 
@@ -909,11 +923,12 @@ public final class VoxelRayShaderProgram {
                 return (a > 0.30 && a < 0.70);
             }
 
-            // Procedural 16x16 Minecraft block texel grain so reflected forests & terrain look textured
-            float blockTexelNoise(vec3 p) {
-                vec3 q = floor(p * 16.0);
-                float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-                return 0.86 + h * 0.28;
+            // Clean, Mali-safe block-local subtle texel variation (uses fract(p) so large world coords NEVER cause weird static!)
+            float blockTexelShade(vec3 p, float dist) {
+                vec3 q = floor(fract(p) * 4.0);
+                float h = fract(dot(q, vec3(0.3183099, 0.3678794, 0.2718281)));
+                float grain = 0.94 + h * 0.12;
+                return mix(1.0, grain, smoothstep(22.0, 3.0, dist));
             }
 
             void main() {
@@ -938,8 +953,8 @@ public final class VoxelRayShaderProgram {
                     return;
                 }
 
-                // Robust still-water detection (handles shallow grazing angles & depth quantization at distance!)
-                float stepEps = clamp(0.05 + camDist * 0.004, 0.05, 0.35);
+                // Robust still-water detection across near & far distances (handles shallow grazing angles & depth quantization)
+                float stepEps = clamp(0.05 + camDist * 0.005, 0.05, 0.45);
                 ivec3 blkA = ivec3(floor(worldPos + viewDir * stepEps));
                 ivec3 blkB = ivec3(floor(worldPos - viewDir * stepEps));
                 ivec3 waterBlk = blkA;
@@ -950,17 +965,13 @@ public final class VoxelRayShaderProgram {
                 }
                 if (!onStillWater) {
                     ivec3 baseBlk = ivec3(floor(worldPos));
-                    if (isStillWaterCell(baseBlk + ivec3(0, -1, 0))) {
-                        onStillWater = true;
-                        waterBlk = baseBlk + ivec3(0, -1, 0);
-                    } else {
-                        for (int dy = 1; dy <= 10; dy++) {
-                            ivec3 cand = baseBlk + ivec3(0, dy, 0);
-                            if (isStillWaterCell(cand)) {
-                                onStillWater = true;
-                                waterBlk = cand;
-                                break;
-                            }
+                    for (int dy = -2; dy <= 12; dy++) {
+                        if (dy == 0) continue;
+                        ivec3 cand = baseBlk + ivec3(0, dy, 0);
+                        if (isStillWaterCell(cand)) {
+                            onStillWater = true;
+                            waterBlk = cand;
+                            break;
                         }
                     }
                 }
@@ -970,7 +981,7 @@ public final class VoxelRayShaderProgram {
                 }
 
                 // Climb to the true top water surface block
-                for (int up = 0; up < 10; up++) {
+                for (int up = 0; up < 12; up++) {
                     if (isStillWaterCell(waterBlk + ivec3(0, 1, 0))) {
                         waterBlk.y += 1;
                     } else {
@@ -978,13 +989,13 @@ public final class VoxelRayShaderProgram {
                     }
                 }
 
-                // Intersect camera ray directly with the flat water plane y = waterBlk.y + 0.88
+                // Exact water-plane intersection (y = waterBlk.y + 0.88) so reflections NEVER break or detach at distance
                 float surfY = float(waterBlk.y) + 0.88;
                 vec3 surfPos = worldPos;
                 float surfDist = camDist;
                 if (u_CameraPos.y > surfY + 0.02) {
                     float tPlane = (surfY - u_CameraPos.y) / viewDir.y;
-                    if (tPlane > 0.05 && tPlane <= camDist + 4.0) {
+                    if (tPlane > 0.05 && tPlane <= camDist + 6.0) {
                         vec3 planeHit = u_CameraPos + viewDir * tPlane;
                         ivec3 pBlk = ivec3(floor(planeHit.x), waterBlk.y, floor(planeHit.z));
                         if (isStillWaterCell(pBlk)
@@ -998,20 +1009,22 @@ public final class VoxelRayShaderProgram {
                     }
                 }
 
-                // Clean 4x4 chunk (64x64 block) square coverage in front of the player with soft 3-block outer border
-                vec2 gridCenter = vec2(u_WaterMin.xz) + vec2(32.0);
-                vec2 edgeDist = vec2(31.5) - abs(surfPos.xz - gridCenter);
-                float gridFade = clamp(min(edgeDist.x, edgeDist.y) / 3.0, 0.0, 1.0);
+                // Clean configurable N x N chunk square coverage in front of the player with soft 4-block outer border
+                float halfGrid = float(u_WaterGridSize) * 0.5;
+                vec2 gridCenter = vec2(u_WaterMin.xz) + vec2(halfGrid);
+                vec2 edgeDist = vec2(halfGrid - 0.5) - abs(surfPos.xz - gridCenter);
+                float gridFade = clamp(min(edgeDist.x, edgeDist.y) / 4.0, 0.0, 1.0);
                 if (gridFade <= 0.005) {
                     outRefl = vec4(0.0);
                     return;
                 }
 
-                // Bounce camera ray off water plane (visibly wavey multi-layer ripples when Fancy Water is ON!)
+                // Bounce camera ray off water plane (wavey when Fancy Water is ON, damped at grazing angles so it NEVER flickers!)
                 vec3 wNormal = vec3(0.0, 1.0, 0.0);
                 float waveCrest = 0.0;
                 if (u_EnableFancyWater == 1) {
-                    float nearFade = smoothstep(56.0, 4.0, surfDist);
+                    float grazingDamp = clamp((-viewDir.y - 0.04) * 3.5, 0.0, 1.0);
+                    float nearFade = smoothstep(52.0, 4.0, surfDist) * grazingDamp;
                     float w1 = sin(surfPos.x * 1.15 + u_TimeSec * 1.75) * cos(surfPos.z * 0.95 - u_TimeSec * 1.35);
                     float w2 = sin((surfPos.x * 0.72 - surfPos.z * 0.88) + u_TimeSec * 1.25);
                     float w3 = cos((surfPos.x * 1.85 + surfPos.z * 1.55) - u_TimeSec * 2.15);
@@ -1024,7 +1037,8 @@ public final class VoxelRayShaderProgram {
                 if (reflDir.y < 0.015) {
                     reflDir = normalize(vec3(reflDir.x, 0.015, reflDir.z));
                 }
-                vec3 rPos = vec3(surfPos.x, float(waterBlk.y) + 1.02, surfPos.z);
+                // Start bounced ray directly on the water surface so banks, shorelines, and trees connect cleanly!
+                vec3 rPos = vec3(surfPos.x, surfY + 0.03, surfPos.z);
 
                 // Reflected sky gradient + soft sun shimmer + wave crest glint
                 float skyT = pow(clamp(reflDir.y, 0.0, 1.0), 0.55);
@@ -1054,9 +1068,9 @@ public final class VoxelRayShaderProgram {
                     if (any(lessThan(cell, u_GridMinBlock)) || any(greaterThanEqual(cell, gridMaxBlock))) break;
                     if (s > 0 && isVoxelOccupied(cell)) {
                         vec4 bInfo = fetchWaterGrid(cell);
-                        vec3 baseCol = (bInfo.a > 0.68) ? bInfo.rgb : vec3(0.24, 0.42, 0.22);
+                        vec3 baseCol = (bInfo.a > 0.68) ? bInfo.rgb : mix(u_SkyFogColor, vec3(0.32, 0.40, 0.34), 0.55);
                         vec3 hitPos = rPos + reflDir * tCur;
-                        float texGrain = blockTexelNoise(hitPos);
+                        float texGrain = blockTexelShade(hitPos, tCur);
                         float faceShade = (hitAxis == 1) ? 1.0 : ((hitAxis == 0) ? 0.84 : 0.74);
                         float dayBright = mix(0.28, 1.0, u_DayFactor);
                         vec3 reflLightMult = vec3(1.0);
@@ -1148,6 +1162,7 @@ public final class VoxelRayShaderProgram {
             uniform highp sampler2D u_VoxelTree;
             uniform highp sampler2D u_WaterGrid;
             uniform ivec3 u_WaterMin;
+            uniform int u_WaterGridSize;
             uniform highp sampler2D u_DynLightListTex;
             uniform int u_DynLightCount;
             uniform mat4 u_InvProjView;
@@ -1232,10 +1247,11 @@ public final class VoxelRayShaderProgram {
 
             vec4 fetchGrid(ivec3 worldBlock) {
                 ivec3 rel = worldBlock - u_WaterMin;
-                if (rel.x < 0 || rel.x >= 64 || rel.y < 0 || rel.y >= 32 || rel.z < 0 || rel.z >= 64) {
+                int sz = u_WaterGridSize;
+                if (rel.x < 0 || rel.x >= sz || rel.y < 0 || rel.y >= 48 || rel.z < 0 || rel.z >= sz) {
                     return vec4(0.0);
                 }
-                int idx = (rel.y * 64 + rel.z) * 64 + rel.x;
+                int idx = (rel.y * sz + rel.z) * sz + rel.x;
                 return texelFetch(u_WaterGrid, ivec2(idx & 2047, idx >> 11), 0);
             }
 
@@ -1446,7 +1462,6 @@ public final class VoxelRayShaderProgram {
             uniform float u_SunVisible;
 
             // Fancy shader toggles
-            uniform int u_SoftShadowBlur;
             uniform int u_EnableGodRays;
             uniform int u_EnableContactAo;
             uniform int u_EnableBloom;
@@ -1516,24 +1531,7 @@ public final class VoxelRayShaderProgram {
                     }
                     float shadow = (sumW > 0.0001) ? (sumS / sumW) : centerMask.r;
 
-                    // Optional edge-only blur where shadow and light meet (OFF by default)
-                    if (u_SoftShadowBlur == 1 && (maxS - minS) > 0.12) {
-                        float bSumS = 0.0;
-                        float bSumW = 0.0;
-                        for (int dy = -1; dy <= 1; dy++) {
-                            for (int dx = -1; dx <= 1; dx++) {
-                                vec2 buv = clamp(vUv + vec2(float(dx), float(dy)) * u_ShadowTexelSize * 1.35, vec2(0.001), vec2(0.999));
-                                vec4 bm = texture(u_ShadowMask, buv);
-                                float gw = (dx == 0 && dy == 0) ? 4.0 : ((dx == 0 || dy == 0) ? 2.0 : 1.0);
-                                float dw = bm.g * exp(-abs(centerMask.b - bm.b) * 140.0) * gw;
-                                bSumS += bm.r * dw;
-                                bSumW += dw;
-                            }
-                        }
-                        if (bSumW > 0.0001) {
-                            shadow = bSumS / bSumW;
-                        }
-                    }
+
 
                     // Non-stackable contact AO in solid block corners/crevices (ignores thin grass/ferns/vines!)
                     float litMask = mix(1.0, shadow, u_DayFactor);
@@ -1705,7 +1703,7 @@ public final class VoxelRayShaderProgram {
 
                 // Subtle far-only atmospheric haze (never washes out near/mid terrain!)
                 if (u_EnableAtmoHaze == 1 && centerMask.g > 0.5) {
-                    float distFactor = smoothstep(0.992, 0.9992, centerMask.b);
+                    float distFactor = smoothstep(0.985, 0.996, centerMask.b);
                     float hazeAmt = (0.14 + u_RainLevel * 0.16) * distFactor;
                     color = mix(color, u_DynamicHazeColor, hazeAmt);
                 }

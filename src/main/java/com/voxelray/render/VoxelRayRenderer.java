@@ -417,7 +417,7 @@ public final class VoxelRayRenderer {
             return;
         }
         float fogEnd = VoxelRayConfig.CLIENT.fogDistanceChunks.get() * 16.0f;
-        float fogStart = fogEnd * 0.65f;
+        float fogStart = fogEnd * 0.80f;
         if (event.getFarPlaneDistance() > fogEnd) {
             event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance(), fogStart));
             event.setFarPlaneDistance(fogEnd);
@@ -758,6 +758,8 @@ public final class VoxelRayRenderer {
             GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_WaterGrid"), 2);
             GL20.glUniform3i(GL20.glGetUniformLocation(wrProg, "u_WaterMin"),
                     WATER_REFLECT_BUILDER.getMinX(), WATER_REFLECT_BUILDER.getMinY(), WATER_REFLECT_BUILDER.getMinZ());
+            GL20.glUniform1i(GL20.glGetUniformLocation(wrProg, "u_WaterGridSize"),
+                    WATER_REFLECT_BUILDER.getSizeXZ());
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matBuf = stack.mallocFloat(16);
                 invProjView.get(matBuf);
@@ -811,6 +813,8 @@ public final class VoxelRayRenderer {
             GL20.glUniform1i(GL20.glGetUniformLocation(mrProg, "u_DynLightCount"), dynLightCount);
             GL20.glUniform3i(GL20.glGetUniformLocation(mrProg, "u_WaterMin"),
                     WATER_REFLECT_BUILDER.getMinX(), WATER_REFLECT_BUILDER.getMinY(), WATER_REFLECT_BUILDER.getMinZ());
+            GL20.glUniform1i(GL20.glGetUniformLocation(mrProg, "u_WaterGridSize"),
+                    WATER_REFLECT_BUILDER.getSizeXZ());
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matBuf = stack.mallocFloat(16);
                 invProjView.get(matBuf);
@@ -929,8 +933,6 @@ public final class VoxelRayRenderer {
         GL20.glUniform2f(GL20.glGetUniformLocation(compProg, "u_SunScreenPos"), sunScreenX, sunScreenY);
         GL20.glUniform1f(GL20.glGetUniformLocation(compProg, "u_SunVisible"), sunVisible);
 
-        GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_SoftShadowBlur"),
-                VoxelRayConfig.CLIENT.softShadowEdgeBlur.get() ? 1 : 0);
         GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableGodRays"),
                 VoxelRayConfig.CLIENT.enableGodRays.get() ? 1 : 0);
         GL20.glUniform1i(GL20.glGetUniformLocation(compProg, "u_EnableContactAo"),
@@ -1113,13 +1115,6 @@ public final class VoxelRayRenderer {
                             VoxelRayConfig.CLIENT.perAreaSun.set(next);
                             VoxelRayConfig.CLIENT_SPEC.save();
                             ctx.getSource().sendSuccess(() -> Component.literal("VoxelRay sun mode: " + (next ? "Per-Area" : "Parallel")), false);
-                            return 1;
-                        }))
-                        .then(Commands.literal("edgeblur").executes(ctx -> {
-                            boolean next = !VoxelRayConfig.CLIENT.softShadowEdgeBlur.get();
-                            VoxelRayConfig.CLIENT.softShadowEdgeBlur.set(next);
-                            VoxelRayConfig.CLIENT_SPEC.save();
-                            ctx.getSource().sendSuccess(() -> Component.literal("VoxelRay shadow edge blur " + (next ? "enabled" : "disabled")), false);
                             return 1;
                         }))
                         .then(Commands.literal("subvoxel").executes(ctx -> {

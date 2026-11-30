@@ -25,7 +25,6 @@ public final class VoxelRayConfig {
             case "potato" -> {
                 CLIENT.downscaleFactor.set(4);
                 CLIENT.maxRaySteps.set(24);
-                CLIENT.softShadowEdgeBlur.set(false);
                 CLIENT.enableGodRays.set(false);
                 CLIENT.enableContactAo.set(false);
                 CLIENT.enableBloom.set(false);
@@ -46,7 +45,6 @@ public final class VoxelRayConfig {
             case "less_potato", "lesspotato" -> {
                 CLIENT.downscaleFactor.set(3);
                 CLIENT.maxRaySteps.set(36);
-                CLIENT.softShadowEdgeBlur.set(false);
                 CLIENT.enableGodRays.set(false);
                 CLIENT.enableContactAo.set(true);
                 CLIENT.enableBloom.set(false);
@@ -67,7 +65,6 @@ public final class VoxelRayConfig {
             case "optimized" -> {
                 CLIENT.downscaleFactor.set(3);
                 CLIENT.maxRaySteps.set(48);
-                CLIENT.softShadowEdgeBlur.set(false);
                 CLIENT.enableGodRays.set(true);
                 CLIENT.enableContactAo.set(true);
                 CLIENT.enableBloom.set(true);
@@ -85,7 +82,6 @@ public final class VoxelRayConfig {
             case "least_potato", "leastpotato" -> {
                 CLIENT.downscaleFactor.set(1);
                 CLIENT.maxRaySteps.set(64);
-                CLIENT.softShadowEdgeBlur.set(true);
                 CLIENT.enableGodRays.set(true);
                 CLIENT.enableContactAo.set(true);
                 CLIENT.enableBloom.set(true);
@@ -217,7 +213,6 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.IntValue downscaleFactor;
         public final ModConfigSpec.IntValue maxRaySteps;
         public final ModConfigSpec.BooleanValue perAreaSun;
-        public final ModConfigSpec.BooleanValue softShadowEdgeBlur;
 
         // Experimental / Unrecommended targeted 3D-model & sub-voxel rays
         public final ModConfigSpec.BooleanValue enablePlayerTargetedRays;
@@ -245,6 +240,7 @@ public final class VoxelRayConfig {
         public final ModConfigSpec.BooleanValue enableWaterReflections;
         public final ModConfigSpec.BooleanValue enableFancyWater;
         public final ModConfigSpec.BooleanValue enableReflectedLighting;
+        public final ModConfigSpec.IntValue waterReflectChunks;
         public final ModConfigSpec.IntValue waterReflectResolution;
         public final ModConfigSpec.IntValue waterReflectSteps;
         public final ModConfigSpec.BooleanValue enableMetallicReflections;
@@ -284,9 +280,6 @@ public final class VoxelRayConfig {
             perAreaSun = builder
                     .comment("If true, each world area computes where the sun sits in the sky for that area (never moves with the player).")
                     .define("perAreaSun", true);
-            softShadowEdgeBlur = builder
-                    .comment("Blur only the boundary where shadow and light meet (OFF by default).")
-                    .define("softShadowEdgeBlur", false);
             builder.pop();
 
             builder.push("experimental_unrecommended");
@@ -362,6 +355,9 @@ public final class VoxelRayConfig {
             enableReflectedLighting = builder
                     .comment("Compute sunlight/shadow lighting on non-sky blocks inside water reflections.")
                     .define("enableReflectedLighting", true);
+            waterReflectChunks = builder
+                    .comment("Forward reflection square size in chunks (4 = 4x4 ch, 6 = 6x6 ch, 8 = 8x8 ch; default 4).")
+                    .defineInRange("waterReflectChunks", 4, 4, 8);
             waterReflectResolution = builder
                     .comment("Horizontal width of the water reflection ray grid (height is half; 128 to 640, default 288 = 288x144).")
                     .defineInRange("waterReflectResolution", 288, 128, 640);
